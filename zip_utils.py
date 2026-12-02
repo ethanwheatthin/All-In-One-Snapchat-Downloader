@@ -127,6 +127,68 @@ _MIN_ANIMATED_PHOTO_SECONDS = 3.0
 _MAX_OVERLAY_CYCLE_FRAMES = OVERLAY_FPS * 20
 
 
+_MERGE_TIMEOUT_MIN_SECONDS = 300
+UNSUPPORTED_OVERLAY_DIR = "unsupported_overlays"
+
+
+def is_scof_overlay(overlay_path):
+    """True for a 1st-gen Spectacles 'SCOF' overlay ('SCOF' at bytes 4-7)."""
+    try:
+        with open(overlay_path, 'rb') as f:
+            return f.read(8)[4:8] == b'SCOF'
+    except OSError:
+        return False
+
+
+def set_aside_overlay(overlay_path, output_root):
+    """Copy an overlay we can't merge into <output_root>/unsupported_overlays/.
+
+    The source export is left untouched; the copy keeps the overlay around
+    in case support is added later. Returns the copy's path, or None.
+    """
+    try:
+        dest_dir = Path(output_root) / UNSUPPORTED_OVERLAY_DIR
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        src = Path(overlay_path)
+        dest = dest_dir / src.name
+        n = 1
+        while dest.exists():
+            if dest.stat().st_size == src.stat().st_size:
+                return dest  # already set aside on an earlier run
+            dest = dest_dir / f"{src.stem}_{n}{src.suffix}"
+            n += 1
+        shutil.copy2(src, dest)
+        return dest
+    except Exception as e:
+        logging.warning(f"Could not set aside overlay {overlay_path}: {e}")
+        return None
+
+
+def unsupported_overlay_reason(overlay_path):
+    """Return why an overlay can't be merged, or None if it looks usable.
+
+    1st-gen Spectacles memories ship a '-overlay.png' that is really a
+    proprietary 'SCOF' blob (issue #17). Handing it, or any other file that
+    isn't a decodable image, to ffmpeg's looping image input makes ffmpeg
+    stall instead of failing, so such overlays are skipped up front and the
+    caller keeps the original media.
+    """
+    if str(overlay_path).lower().endswith(_VIDEO_OVERLAY_EXTS):
+        return None  # video overlays are decoded by ffmpeg, not Pillow
+    if not os.path.isfile(overlay_path):
+        return "overlay file missing"
+    if is_scof_overlay(overlay_path):
+        return "unsupported Spectacles SCOF overlay (not an image)"
+    if not HAS_PIL:
+        return None
+    try:
+        with PILImage.open(overlay_path) as img:
+            img.verify()
+    except Exception as e:
+        return f"overlay is not a readable image: {e}"
+    return None
+
+
 def is_animated_overlay(overlay_path):
     """True if the overlay is an animated image (GIF/WebP/APNG) or a video."""
     if str(overlay_path).lower().endswith(_VIDEO_OVERLAY_EXTS):
@@ -231,6 +293,11 @@ def merge_images(main_img_path, overlay_img_path, output_path):
         logging.error("Pillow is not installed; cannot merge images")
         return False, "Pillow not installed"
 
+    reason = unsupported_overlay_reason(overlay_img_path)
+    if reason:
+        logging.warning(f"Skipping overlay {overlay_img_path}: {reason}")
+        return False, reason
+
     if is_animated_overlay(overlay_img_path):
         return _merge_animated_overlay_on_image(
             main_img_path, overlay_img_path, str(Path(output_path).with_suffix('.mp4')))
@@ -279,6 +346,11 @@ def merge_video_overlay(main_video_path, overlay_image_path, output_path):
         if shutil.which('ffmpeg') is None:
             logging.warning("ffmpeg not found; cannot merge video overlay")
             return False, "ffmpeg not found"
+
+        reason = unsupported_overlay_reason(overlay_image_path)
+        if reason:
+            logging.warning(f"Skipping overlay {overlay_image_path}: {reason}")
+            return False, reason
 
         # Normalize overlay image to proper PNG format using Pillow
         # This handles WebP, JPEG, and other formats that may have wrong extensions
@@ -366,45 +438,25 @@ def merge_video_overlay(main_video_path, overlay_image_path, output_path):
         logging.info(f"Overlay image: {overlay_image_path} (normalized: {overlay_to_use})")
         logging.info(f"Output path: {output_path}")
         
-        # Run ffmpeg with Popen to capture real-time progress
-        proc = subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            creationflags=CREATE_NO_WINDOW, env=clean_subprocess_env()
-        )
-        
-        # Read stderr for progress (ffmpeg writes progress to stderr)
-        stderr_output = []
+        # The timeout must cover the whole run: a stalled ffmpeg (e.g. an
+        # undecodable looping overlay, issue #17) never closes stderr, so a
+        # blocking read loop would hang the whole job forever.
+        timeout = _MERGE_TIMEOUT_MIN_SECONDS
+        if video_duration:
+            timeout = max(timeout, int(video_duration * 10))
         try:
-            while True:
-                line = proc.stderr.readline()
-                if not line and proc.poll() is not None:
-                    break
-                if line:
-                    stderr_output.append(line)
-                    # Log progress lines (they contain 'time=' or 'frame=')
-                    if 'time=' in line or 'frame=' in line:
-                        logging.debug(f"ffmpeg progress: {line.strip()}")
-        except Exception as read_error:
-            logging.warning(f"Error reading ffmpeg output: {read_error}")
-        
-        # Wait for completion with timeout
-        try:
-            proc.wait(timeout=300)
+            returncode, stderr_text = _run_ffmpeg(cmd, timeout=timeout)
         except subprocess.TimeoutExpired:
-            proc.kill()
-            logging.error("ffmpeg overlay merge timed out after 300 seconds")
+            logging.error(f"ffmpeg overlay merge timed out after {timeout} seconds")
+            if os.path.exists(output_path):
+                try:
+                    os.remove(output_path)
+                except OSError:
+                    pass
             return False, "ffmpeg timeout"
-        
-        stderr_text = ''.join(stderr_output)
-        proc.returncode = proc.poll()
-        stderr_text = ''.join(stderr_output)
-        proc.returncode = proc.poll()
-        
-        if proc.returncode != 0:
-            logging.error(f"ffmpeg overlay merge failed with return code {proc.returncode}")
+
+        if returncode != 0:
+            logging.error(f"ffmpeg overlay merge failed with return code {returncode}")
             logging.error(f"ffmpeg stderr: {stderr_text}")
             return False, stderr_text
 
@@ -445,9 +497,6 @@ def merge_video_overlay(main_video_path, overlay_image_path, output_path):
             logging.error("ffmpeg did not produce output file")
             return False, "ffmpeg did not produce output file"
             
-    except subprocess.TimeoutExpired:
-        logging.error("ffmpeg overlay merge timed out after 300 seconds")
-        return False, "ffmpeg timeout"
     except Exception as e:
         logging.error(f"Error merging video overlay: {e}", exc_info=True)
         return False, str(e)
