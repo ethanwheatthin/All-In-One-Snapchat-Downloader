@@ -2488,6 +2488,7 @@ class SnapchatDownloaderGUI:
             total_skipped = 0
             total_error = 0
             total_matched = 0
+            total_scof = 0
             multi = len(memories_folders) > 1
             # entry_to_output: json_idx -> (datetime, primary_output_path)
             # Captured per-file so the segment-stitch post-pass can pull the
@@ -2538,6 +2539,18 @@ class SnapchatDownloaderGUI:
                     base = re.sub(r"-main\.[^.]+$", "", fname)
                     overlay_fname = overlay_map.get(base)
                     overlay_path = os.path.join(memories_dir, overlay_fname) if overlay_fname else None
+
+                    # 1st-gen Spectacles overlays aren't images (issue #17):
+                    # keep a copy aside and treat the video as overlay-free.
+                    scof_note = None
+                    if (overlay_path and overlay_mode in ("merge", "both")
+                            and zip_utils.is_scof_overlay(overlay_path)):
+                        aside = zip_utils.set_aside_overlay(overlay_path, output_path)
+                        total_scof += 1
+                        scof_note = ("  ℹ Spectacles overlay can't be merged — keeping original"
+                                     + (f" (overlay copied to {zip_utils.UNSUPPORTED_OVERLAY_DIR}/)"
+                                        if aside else ""))
+                        overlay_path = None
 
                     raw_mtime = os.path.getmtime(file_path)
 
@@ -2634,6 +2647,8 @@ class SnapchatDownloaderGUI:
                         global_idx, grand_total, fname, file_path, overlay_path,
                         json_entry, utc_mtime, output_path,
                     )
+                    if scof_note:
+                        logs.insert(1, scof_note)
 
                     for line in logs:
                         self.log(line)
@@ -2757,6 +2772,9 @@ class SnapchatDownloaderGUI:
                     f"Stitched videos:  {total_stitched}"
                     + (f" ({total_stitch_failed} failed)" if total_stitch_failed else "")
                 )
+            if total_scof:
+                self.log(f"Spectacles videos kept without overlay: {total_scof} "
+                         f"(overlays copied to {zip_utils.UNSUPPORTED_OVERLAY_DIR}/)")
             self.log(f"Output:           {output_dir}")
             self.log("=" * 50)
 
@@ -3024,6 +3042,15 @@ class SnapchatDownloaderGUI:
                 return logs, True, True
 
             overlay_path = overlay_record["path"] if overlay_record else None
+
+            if (overlay_path and overlay_mode in ("merge", "both")
+                    and zip_utils.is_scof_overlay(overlay_path)):
+                # 1st-gen Spectacles overlay isn't an image (issue #17)
+                aside = zip_utils.set_aside_overlay(overlay_path, output_path)
+                log_local("  ℹ Spectacles overlay can't be merged — keeping original"
+                          + (f" (overlay copied to {zip_utils.UNSUPPORTED_OVERLAY_DIR}/)"
+                             if aside else ""))
+                overlay_path = None
 
             if overlay_path and overlay_mode in ("merge", "both"):
                 merged_is_video = is_video
