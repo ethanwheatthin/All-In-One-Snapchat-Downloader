@@ -1832,8 +1832,10 @@ class SnapchatDownloaderGUI:
                                 # Set image metadata
                                 if HAS_PIEXIF and ext in ['.jpg', '.jpeg']:
                                     try:
-                                        set_image_exif_metadata(str(merged_path), date_obj_local, latitude, longitude, tz_offset)
-                                        log_local("    ✓ Set EXIF metadata")
+                                        if set_image_exif_metadata(str(merged_path), date_obj_local, latitude, longitude, tz_offset):
+                                            log_local("    ✓ Set EXIF metadata")
+                                        else:
+                                            log_local("    ⚠ EXIF metadata not written (damaged/truncated or not a real JPEG), file left unchanged")
                                     except Exception as exif_error:
                                         log_local(f"    ⚠ EXIF metadata error: {exif_error}")
                                 set_file_timestamps(str(merged_path), date_obj_local)
@@ -1853,8 +1855,10 @@ class SnapchatDownloaderGUI:
                     if media_type == "Image" and extension.lower() in ['.jpg', '.jpeg']:
                         if HAS_PIEXIF:
                             try:
-                                set_image_exif_metadata(str(file_path), date_obj_local, latitude, longitude, tz_offset)
-                                log_local("  ✓ Set EXIF metadata")
+                                if set_image_exif_metadata(str(file_path), date_obj_local, latitude, longitude, tz_offset):
+                                    log_local("  ✓ Set EXIF metadata")
+                                else:
+                                    log_local("  ⚠ EXIF metadata not written (damaged/truncated or not a real JPEG), file left unchanged")
                             except Exception as exif_error:
                                 log_local(f"  ⚠ EXIF metadata error: {exif_error}")
                         # Always set file timestamps for images
@@ -1976,7 +1980,7 @@ class SnapchatDownloaderGUI:
                                 log_local("  ✓ Updated EXIF metadata")
                                 metadata_updated = True
                             else:
-                                log_local("  ℹ EXIF metadata already present")
+                                log_local("  ⚠ EXIF metadata not written (damaged/truncated or not a real JPEG), file left unchanged")
                         except Exception as exif_error:
                             log_local(f"  ⚠ EXIF metadata error: {exif_error}")
                     else:
@@ -3278,8 +3282,10 @@ def _apply_file_metadata(path, is_video, date_obj, lat, lon, tz_offset, log_fn):
     else:
         if HAS_PIEXIF and ext in (".jpg", ".jpeg"):
             try:
-                set_image_exif_metadata(path, date_obj, lat, lon, tz_offset)
-                log_fn("    ✓ EXIF metadata")
+                if set_image_exif_metadata(path, date_obj, lat, lon, tz_offset):
+                    log_fn("    ✓ EXIF metadata")
+                else:
+                    log_fn("    ⚠ EXIF metadata not written (damaged/truncated or not a real JPEG), file left unchanged")
             except Exception as exc:
                 log_fn(f"    ⚠ EXIF error: {exc}")
     set_file_timestamps(path, date_obj)
