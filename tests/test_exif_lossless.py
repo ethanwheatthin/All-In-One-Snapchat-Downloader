@@ -113,6 +113,32 @@ def test_jfif_header_kept(tmp_path):
     assert segs_after[1][0] == 0xE1
 
 
+@pytest.mark.parametrize("progressive", [False, True])
+@pytest.mark.parametrize("cut", [2, 128, 1024])
+def test_truncated_input_untouched(tmp_path, progressive, cut):
+    """A cut-off JPEG (e.g. an interrupted download) must be reported as a
+    failure and left exactly as it is, not quietly given new metadata."""
+    path = tmp_path / "cut.jpg"
+    _make_jpeg(path, progressive=progressive)
+    before = path.read_bytes()[:-cut]
+    path.write_bytes(before)
+
+    assert exif_utils.set_image_exif_metadata(path, DATE, None, None) is False
+    assert path.read_bytes() == before
+
+
+def test_data_after_end_marker_is_kept(tmp_path):
+    """Bytes after EOI (phone makers append extra data there) are not
+    truncation and must be carried over unchanged."""
+    path = tmp_path / "trailer.jpg"
+    _make_jpeg(path)
+    trailer = b"TRAILER\x00\xff\xd8 extra"
+    path.write_bytes(path.read_bytes() + trailer)
+
+    assert exif_utils.set_image_exif_metadata(path, DATE, None, None)
+    assert path.read_bytes().endswith(b"\xff\xd9" + trailer)
+
+
 def test_non_jpeg_untouched(tmp_path):
     path = tmp_path / "x.png"
     Image.new("RGB", (8, 8)).save(path)

@@ -41,6 +41,10 @@ def _dump_exif(exif_dict):
     return None
 
 
+class TruncatedJPEGError(ValueError):
+    """The JPEG is cut off or has no image data."""
+
+
 def _splice_exif(data, exif_bytes):
     """Return JPEG `data` with its Exif APP1 segment(s) replaced by `exif_bytes`.
 
@@ -64,8 +68,10 @@ def _splice_exif(data, exif_bytes):
         if marker == 0xFF:  # fill byte before a marker
             pos += 1
             continue
-        if marker in (0xDA, 0xD9):  # SOS / EOI: the rest is image data
+        if marker == 0xDA:  # SOS: the rest is image data
             break
+        if marker == 0xD9:  # EOI before any scan: there is no image
+            raise TruncatedJPEGError("JPEG has no image data")
         if marker == 0x01 or 0xD0 <= marker <= 0xD7:  # standalone markers
             kept.append(data[pos:pos + 2])
             pos += 2
@@ -79,7 +85,14 @@ def _splice_exif(data, exif_bytes):
             kept.append(segment)
         pos = end
 
-    app1 = b"\xff\xe1" + (len(exif_bytes) + 2).to_bytes(2, "big") + exif_bytes
+    # Inside scan data every 0xFF byte is followed by 0x00 or a restart
+    # marker, so FF D9 can only be the real end-of-image marker. If it is
+    # missing, the file was cut off (e.g. an interrupted download). Checking
+    # for it catches truncation without decoding the image.
+    if b"\xff\xd9" not in data[pos + 2:]:
+        raise TruncatedJPEGError("JPEG is truncated (no end-of-image marker)")
+
+    app1 =b"\xff\xe1" + (len(exif_bytes) + 2).to_bytes(2, "big") + exif_bytes
     # Exif goes right after SOI, or after the JFIF APP0 when there is one
     insert_at = 1 if kept and kept[0][:2] == b"\xff\xe0" else 0
     kept.insert(insert_at, app1)
@@ -174,6 +187,10 @@ def set_image_exif_metadata(file_path, date_obj, latitude, longitude, timezone_o
             os.replace(str(temp_path), file_path)
             logging.info("Wrote EXIF metadata to %s", file_path)
             return True
+        except TruncatedJPEGError as e:
+            # Nothing was written yet, so the file is left exactly as it was
+            logging.warning("Not writing EXIF metadata, file left untouched: %s: %s", file_path, e)
+            return False
         except Exception:
             # cleanup temp file if something went wrong
             if temp_path.exists():
