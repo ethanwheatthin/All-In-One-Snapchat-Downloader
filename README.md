@@ -4,19 +4,6 @@
 
 A user-friendly desktop application (Windows, macOS, and Linux) to download and preserve your Snapchat memories and chat media with their original metadata, including dates and location information.
 
-> [!WARNING]
-> **Experimental software — keep your original Snapchat export.**
->
-> This is a free hobby project, and most of its code was written with AI assistance. It is tested against real exports, but it is not a verified archival tool, and Snapchat's export format keeps changing in ways that turn up new edge cases. **Do not delete your original `mydata~*.zip` files (or downloaded originals) after running it.** Keep them as your master copy so you can always re-process or recover anything this tool gets wrong.
->
-> What happens to your media today:
-> - **Photos (JPEG):** the image data is copied untouched; only the EXIF metadata (date, time zone, GPS) is added. The file is not re-encoded.
-> - **Videos (H.264):** remuxed losslessly. The video and audio streams are copied unchanged, and rotation is kept as a tag. They are only re-encoded if you turn on the **iCloud-compatible video** option.
-> - **Videos (HEVC/other codecs):** re-encoded to H.264 by default, which is a lossy step. You can turn this off in the options to keep the original stream.
-> - **Captions and stickers merged into the media:** these photos and videos are always re-encoded once, because drawing the overlay changes the pixels. Choose the **"both"** overlay option to also keep an untouched copy without the overlay.
->
-> Found a file that doesn't match your original? Please [open an issue](https://github.com/ethanwheatthin/All-In-One-Snapchat-Downloader/issues).
-
 > **🎨 This is a complete UI rewrite of the original [Snapchat Memories Downloader GUI](https://github.com/ethanwheatthin/Snapchat_Memories_Downloader_GUI).**
 > The single-screen interface has been replaced with a guided step-by-step wizard: pick your task (download memories, process local files, or process chat media), point the app at your directory of zip files, choose your options, and go. All the battle-tested download and metadata-processing logic from the original project is carried over unchanged.
 
@@ -65,6 +52,19 @@ If this tool helped you save your memories, consider supporting the project — 
 </table>
 
 Or [Buy Me a Coffee](https://buymeacoffee.com/ethancollins).
+
+> [!WARNING]
+> **Experimental software — keep your original Snapchat export.**
+>
+> This is a free hobby project, and most of its code was written with AI assistance. It is tested against real exports, but it is not a verified archival tool, and Snapchat's export format keeps changing in ways that turn up new edge cases. **Do not delete your original `mydata~*.zip` files (or downloaded originals) after running it.** Keep them as your master copy so you can always re-process or recover anything this tool gets wrong.
+>
+> What happens to your media today:
+> - **Photos (JPEG):** the image data is copied untouched; only the EXIF metadata (date, time zone, GPS) is added. The file is not re-encoded.
+> - **Videos (H.264):** remuxed losslessly. The video and audio streams are copied unchanged, and rotation is kept as a tag. They are only re-encoded if you turn on the **iCloud-compatible video** option.
+> - **Videos (HEVC/other codecs):** re-encoded to H.264 by default, which is a lossy step. You can turn this off in the options to keep the original stream.
+> - **Captions and stickers merged into the media:** these photos and videos are always re-encoded once, because drawing the overlay changes the pixels. Choose the **"both"** overlay option to also keep an untouched copy without the overlay.
+>
+> Found a file that doesn't match your original? Please [open an issue](https://github.com/ethanwheatthin/All-In-One-Snapchat-Downloader/issues).
 
 ## ✨ Features
 
