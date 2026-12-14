@@ -351,6 +351,14 @@ The app runs on macOS and Linux as well as Windows. Grab the platform build from
 - If the app's tool check says FFmpeg isn't found even though `brew install ffmpeg` worked and it runs fine in Terminal: apps launched by double-clicking (not from a shell) don't inherit your shell's PATH, so Homebrew's install dir (`/opt/homebrew/bin` on Apple Silicon, `/usr/local/bin` on Intel) can be invisible to it. The app already checks those locations directly, but if FFmpeg is installed somewhere else, make sure it's on the `PATH` your login shell sets up, then relaunch the app.
 
 **Linux notes:**
+- **Supported Linux versions (pre-built binary).** The Linux release is built with PyInstaller, and the binary only runs on a system whose glibc is the same as or newer than the build machine's. If yours is older, the app fails to start with an error like `version 'GLIBC_2.42' not found`. Check your version with `ldd --version`.
+
+  | Release | Built on | Needs glibc | Runs on (examples) |
+  |---|---|---|---|
+  | Releases after v10.0.22 | Ubuntu 24.04 | 2.39 or newer | Ubuntu 24.04 LTS and newer, Debian 13, Fedora 40 and newer |
+  | v10.0.19 – v10.0.22 | Ubuntu 26.04 | 2.42 or newer | Ubuntu 25.10 and newer, Fedora 43 and newer |
+
+  On an older distro (for example Ubuntu 22.04), or to run v10.0.22 on Ubuntu 24.04, [run from source](#running-from-source) instead. Only x86-64 Linux builds are published.
 - Tkinter is not bundled with most distro Pythons. Install it first:
   - Debian/Ubuntu: `sudo apt install python3-tk`
   - Fedora: `sudo dnf install python3-tkinter`
@@ -371,7 +379,7 @@ build_exe.bat
 # macOS / Linux
 sh build_mac_linux.sh
 ```
-The output is created in the `dist` folder: `AllInOneSnapchatDownloader.exe` on Windows, `AllInOneSnapchatDownloader.app` on macOS, and a `AllInOneSnapchatDownloader` binary on Linux. The build is driven by `AllInOneSnapchatDownloader.spec`, which includes the necessary hidden imports for all dependencies. PyInstaller does not cross-compile — build on the OS you are targeting. The GitHub Actions workflow in `.github/workflows/build.yml` builds all three automatically on version tags.
+The output is created in the `dist` folder: `AllInOneSnapchatDownloader.exe` on Windows, `AllInOneSnapchatDownloader.app` on macOS, and a `AllInOneSnapchatDownloader` binary on Linux. The build is driven by `AllInOneSnapchatDownloader.spec`, which includes the necessary hidden imports for all dependencies. PyInstaller does not cross-compile — build on the OS you are targeting. The GitHub Actions workflow in `.github/workflows/build.yml` builds all three automatically on version tags. A Linux binary you build yourself runs on your distro and newer ones, not older ones (see the glibc note under [Linux notes](#-running-on-macos-and-linux-alpha-needs-testers)).
 
 ### Running from Source
 
