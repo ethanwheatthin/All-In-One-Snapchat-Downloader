@@ -32,7 +32,13 @@ jobs:
             artifact_name: AllInOneSnapchatDownloader-macos-arm64
             numpy_platform: macosx_11_0_arm64
             artifact_path: dist/AllInOneSnapchatDownloader-macos-arm64.zip
-          - os: ubuntu-latest
+          # Pinned, not ubuntu-latest: a PyInstaller binary only runs on
+          # glibc >= the build machine's, so the runner's Ubuntu version is
+          # the oldest distro the release supports (issue #21). ubuntu-latest
+          # moved to 26.04, which made v10.0.19-v10.0.22 need glibc 2.42.
+          # 24.04 (glibc 2.39) keeps Ubuntu 24.04 LTS working. Update the
+          # "Supported Linux versions" table in README.md if you change this.
+          - os: ubuntu-24.04
             artifact_name: AllInOneSnapchatDownloader-linux
             artifact_path: dist/AllInOneSnapchatDownloader-linux.tar.gz
     runs-on: ${{ matrix.os }}
