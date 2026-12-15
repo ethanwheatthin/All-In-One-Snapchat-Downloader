@@ -1,4 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
+import os
 import sys
 from PyInstaller.utils.hooks import collect_data_files
 from PyInstaller.utils.hooks import collect_all
@@ -42,7 +43,9 @@ exe = EXE(
     console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,
-    target_arch=None,
+    # macOS only: set TARGET_ARCH=arm64 to cross-build on an Intel Mac (see
+    # build.yml). Unset means the architecture of the machine running the build.
+    target_arch=os.environ.get('TARGET_ARCH') or None,
     codesign_identity=None,
     entitlements_file=None,
 )
