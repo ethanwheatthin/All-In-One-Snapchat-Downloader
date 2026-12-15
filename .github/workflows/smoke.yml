@@ -1,0 +1,40 @@
+name: Temporary arm64 smoke test
+on:
+  push:
+    branches: ['tmp/arm64-smoke-test']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15, macos-14]
+        try: [1, 2]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - name: Launch app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          uname -m; sw_vers
+          gh run download 49665687686 -R "$GITHUB_REPOSITORY" -n AllInOneSnapchatDownloader-macos-arm64
+          ditto -x -k AllInOneSnapchatDownloader-macos-arm64.zip app
+          APP=app/AllInOneSnapchatDownloader.app
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          BIN="$APP/Contents/MacOS/AllInOneSnapchatDownloader"
+          lipo -archs "$BIN"
+          "$BIN" > out.txt 2>&1 &
+          PID=$!
+          sleep 45
+          cat out.txt
+          kill -0 $PID || { echo "APP EXITED"; exit 1; }
+          echo "APP STILL RUNNING"
+          for p in $(pgrep -f MacOS/AllInOneSnapchatDownloader); do lsof -p $p; done | grep -oE '_MEI[^ ]*\.(so|dylib)' | sort -u | tee libs.txt
+          for lib in PIL/_imaging libtk av/ numpy/; do grep -q "$lib" libs.txt && echo "loaded $lib" || echo "NOT loaded $lib"; done
+          MEI=$(dirname "$(lsof -p $(pgrep -f MacOS/AllInOneSnapchatDownloader | tail -1) | grep -oE '/[^ ]*_MEI[^/]*/' | head -1)x")
+          echo "MEI=$MEI"
+          find "$MEI" -name '*.dylib' -o -name '*.so' | while read f; do codesign --verify "$f" || echo "BADSIG $f"; done
+          pkill -f MacOS/AllInOneSnapchatDownloader
