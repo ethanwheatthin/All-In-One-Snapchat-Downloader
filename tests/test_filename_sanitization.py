@@ -51,14 +51,11 @@ def test_get_file_extension():
     assert snap_utils.get_file_extension("Unknown") == ".bin"
 
 
-def test_filename_composition_no_format_injection():
-    """Test that filenames don't have format string injection issues."""
-    # This tests that we don't have issues like f-strings with user input
-    test_filename = "test{malicious}.mp4"
-    # Sanitize should handle this
-    result = video_utils.sanitize_path(test_filename)
-    # The braces should either be stripped or the filename should be safe
-    assert '}' not in str(result).split('.')[-2], f"Unsafe braces in filename: {result}"
+def test_sanitize_path_keeps_braces_inside_name():
+    """Only trailing braces are stripped. Braces inside a name are part of it:
+    removing them would point at a different file."""
+    result = video_utils.sanitize_path("test{name}.mp4")
+    assert result.name == "test{name}.mp4"
 
 
 if __name__ == "__main__":

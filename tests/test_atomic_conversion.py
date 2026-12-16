@@ -12,22 +12,28 @@ import shutil
 import video_utils
 
 
-def test_validate_video_file_basic():
-    """Test validate_video_file with basic file checks."""
-    with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as f:
-        temp_path = Path(f.name)
-        # Write minimal MP4 header (ftyp box)
-        f.write(b'\\x00\\x00\\x00\\x20ftypisom\\x00\\x00\\x02\\x00isomiso2mp41' + b'\\x00' * 100)
-    
-    try:
-        # Should pass size check (>1000 bytes)
-        is_valid, info = video_utils.validate_video_file(temp_path, min_size=50)
-        # Even without ffprobe, should pass size check
-        assert is_valid or info['error'] is None or 'ffprobe' in str(info.get('error', '')), \
-            f"Validation failed: {info}"
-    finally:
-        if temp_path.exists():
-            temp_path.unlink()
+@pytest.fixture
+def header_only_mp4(tmp_path):
+    """An MP4 header followed by padding: big enough, but not a real video."""
+    path = tmp_path / "header_only.mp4"
+    path.write_bytes(b'\x00\x00\x00\x20ftypisom\x00\x00\x02\x00isomiso2mp41' + b'\x00' * 100)
+    return path
+
+
+def test_validate_video_file_size_only_without_ffmpeg(header_only_mp4, monkeypatch):
+    """Without FFmpeg the streams can't be checked, so size alone decides."""
+    monkeypatch.setattr(video_utils, "check_ffmpeg", lambda: False)
+    is_valid, info = video_utils.validate_video_file(header_only_mp4, min_size=50)
+    assert is_valid, f"Validation failed: {info}"
+    assert info['error'] is None
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="ffprobe not installed")
+def test_validate_video_file_rejects_file_without_video(header_only_mp4):
+    """With FFmpeg, a file that has no video stream must be rejected."""
+    is_valid, info = video_utils.validate_video_file(header_only_mp4, min_size=50)
+    assert not is_valid, "Should reject a file with no video stream"
+    assert info['error']
 
 
 def test_validate_video_file_too_small():
