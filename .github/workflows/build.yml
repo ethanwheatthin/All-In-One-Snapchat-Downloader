@@ -20,17 +20,20 @@ jobs:
           - os: windows-latest
             artifact_name: AllInOneSnapchatDownloader-windows
             artifact_path: dist/AllInOneSnapchatDownloader.exe
-          # PyInstaller only builds for the architecture of the runner it's on
-          # (no cross-compiling, no fat/universal2 binary), so Intel and Apple
-          # Silicon Macs each need their own build or the other arch gets
-          # "app is not supported on this Mac" when double-clicked.
+          # Intel and Apple Silicon Macs each get their own build; the wrong one
+          # gives "app is not supported on this Mac" when double-clicked.
           - os: macos-15-intel
             artifact_name: AllInOneSnapchatDownloader-macos-intel
             numpy_platform: macosx_10_13_x86_64
             artifact_path: dist/AllInOneSnapchatDownloader-macos-intel.zip
-          - os: macos-latest
+          # The Apple Silicon app is cross-built on an Intel runner. GitHub's
+          # arm64 macOS runners are so short on capacity that jobs get cancelled
+          # after 15 minutes without ever starting (actions/runner-images#15291),
+          # which left v10.0.23 without an Apple Silicon download.
+          - os: macos-15-intel
             artifact_name: AllInOneSnapchatDownloader-macos-arm64
-            numpy_platform: macosx_11_0_arm64
+            numpy_platform: macosx_10_13_x86_64
+            target_arch: arm64
             artifact_path: dist/AllInOneSnapchatDownloader-macos-arm64.zip
           # Pinned, not ubuntu-latest: a PyInstaller binary only runs on
           # glibc >= the build machine's, so the runner's Ubuntu version is
@@ -73,7 +76,35 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
 
+      # PyInstaller can build an arm64 app on Intel, but only if Python and
+      # every compiled package contain arm64 code. setup-python's macOS Python
+      # is already universal2; these packages ship one wheel per architecture,
+      # so merge each pair. Platforms are listed oldest first so pip prefers
+      # the wheel supporting the oldest macOS. If a new single-architecture
+      # dependency appears, the Build step fails with an
+      # IncompatibleBinaryArchError naming it: add it to this list.
+      - name: Merge wheels for cross-building (macOS arm64)
+        if: matrix.target_arch == 'arm64'
+        run: |
+          pip install delocate
+          fetch() {
+            local arch=$1 dest=$2 spec=$3 platforms=() v
+            for v in 11_0 12_0 13_0 14_0 15_0; do
+              platforms+=(--platform "macosx_${v}_${arch}")
+            done
+            pip download "$spec" --no-deps --only-binary=:all: --python-version 3.12 "${platforms[@]}" -d "$dest"
+          }
+          for pkg in numpy pillow av cffi; do
+            version=$(python -c "from importlib.metadata import version; print(version('$pkg'))")
+            fetch arm64 "wheels/$pkg/arm64" "$pkg==$version"
+            fetch x86_64 "wheels/$pkg/x86_64" "$pkg==$version"
+            delocate-merge "wheels/$pkg/arm64/"*.whl "wheels/$pkg/x86_64/"*.whl -w "wheels/$pkg/universal2"
+            pip install --force-reinstall --no-deps "wheels/$pkg/universal2/"*.whl
+          done
+
       - name: Build
+        env:
+          TARGET_ARCH: ${{ matrix.target_arch }}
         run: pyinstaller --clean AllInOneSnapchatDownloader.spec
 
       # Zip/tar the Mac and Linux outputs so executable permissions survive
