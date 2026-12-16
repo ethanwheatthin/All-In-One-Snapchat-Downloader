@@ -33,10 +33,11 @@ CHIP_IDLE = "#dbe4f0"
 SLIDE_DURATION = 0.22  # seconds
 SLIDE_INTERVAL = 10    # ms between animation frames
 
-README_URL = "https://github.com/ethanwheatthin/Snapchat_Memories_Downloader_GUI"
-GUIDE_GET_DATA = README_URL + "#-how-to-get-your-snapchat-data"
-GUIDE_LOCAL_FILES = README_URL + "#-processing-local-files-no-download-urls"
-GUIDE_CHAT_MEDIA = README_URL + "#-processing-chat-media-merge-captions--fix-metadata"
+# Anchors are README.md headings; tests/test_help_links.py checks they exist.
+README_URL = "https://github.com/ethanwheatthin/All-In-One-Snapchat-Downloader"
+GUIDE_GET_DATA = README_URL + "#get-your-snapchat-export"
+GUIDE_LOCAL_FILES = README_URL + "#which-method-to-choose"
+GUIDE_CHAT_MEDIA = README_URL + "#chat-media"
 FFMPEG_GUIDE_URL = "https://ffmpeg.org/download.html"
 VLC_DOWNLOAD_URL = "https://www.videolan.org/vlc/"
 

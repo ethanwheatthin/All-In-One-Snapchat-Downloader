@@ -21,6 +21,25 @@ def _get_thread_id():
 
 
 def download_media(url, output_path, max_retries=3, progress_callback=None, date_obj=None, merge_overlay=True):
+    """Download one memory to output_path, retrying on failure.
+
+    If the server sends a ZIP (media plus overlay), it is unpacked and, unless
+    merge_overlay says otherwise, the overlay is merged onto the media.
+
+    Args:
+        url: URL to download from.
+        output_path: Where to save the file.
+        max_retries: Total number of attempts.
+        progress_callback: Optional function called with status messages.
+        date_obj: Optional capture date used to name merged files.
+        merge_overlay: True or "merge", False or "original", or "both".
+
+    Returns:
+        (True, None): saved without merging an overlay.
+        (True, [merged_files]): overlay merged.
+        (True, {"merged": [merged_files], "original": path}): "both" mode.
+        (False, None): every attempt failed.
+    """
     last_error = None
 
     # Normalize merge_overlay to string mode for consistent handling
