@@ -10,10 +10,10 @@ import tool_installer
 _ffmpeg = tool_installer.vendor_ffmpeg(SPECPATH, os.environ.get('TARGET_ARCH'))
 _ext = '.exe' if sys.platform == 'win32' else ''
 
-datas = [('images/venmo_qr.png', 'images')]
+datas = [('images/venmo_qr.png', 'images'), ('images/icon.png', 'images')]
 datas += [(os.path.join(_ffmpeg, name), 'ffmpeg') for name in ('FFMPEG-LICENSE.txt', 'FFMPEG-README.txt')]
 binaries = [(os.path.join(_ffmpeg, name + _ext), 'ffmpeg') for name in ('ffmpeg', 'ffprobe')]
-hiddenimports = ['av', 'mutagen', 'mutagen.mp4', 'piexif', 'PIL', 'PIL.Image', 'timezonefinder', 'pytz', 'tzlocal', 'video_utils', 'snap_utils', 'zip_utils', 'downloader', 'exif_utils', 'chat_media_utils', 'wizard_ui', 'export_zip_utils', 'fs_utils', 'subprocess_env', 'segment_utils', 'tool_installer']
+hiddenimports = ['av', 'mutagen', 'mutagen.mp4', 'piexif', 'PIL', 'PIL.Image', 'timezonefinder', 'pytz', 'tzlocal', 'video_utils', 'snap_utils', 'zip_utils', 'downloader', 'exif_utils', 'chat_media_utils', 'wizard_ui', 'export_zip_utils', 'fs_utils', 'subprocess_env', 'segment_utils', 'tool_installer', 'self_test']
 datas += collect_data_files('timezonefinder')
 tmp_ret = collect_all('av')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
@@ -37,16 +37,14 @@ pyz = PYZ(a.pure)
 exe = EXE(
     pyz,
     a.scripts,
-    a.binaries,
-    a.datas,
     [],
+    exclude_binaries=True,
     name='AllInOneSnapchatDownloader',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
-    upx_exclude=[],
-    runtime_tmpdir=None,
+    upx=False,  # compressed executables trip virus scanners
+    icon='images/icon.ico' if sys.platform == 'win32' else None,
     console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,
@@ -57,12 +55,17 @@ exe = EXE(
     entitlements_file=None,
 )
 
-# On macOS, wrap the executable in a double-clickable .app bundle.
+# A folder rather than one self-extracting file: it starts much faster because
+# nothing is unpacked on each launch.
+coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False,
+               name='AllInOneSnapchatDownloader')
+
+# On macOS, wrap the folder in a double-clickable .app bundle.
 if sys.platform == 'darwin':
     app = BUNDLE(
-        exe,
+        coll,
         name='AllInOneSnapchatDownloader.app',
-        icon=None,
+        icon='images/icon.png',
         bundle_identifier='com.ethanwheatthin.allinonesnapchatdownloader',
         info_plist={
             'NSHighResolutionCapable': True,
