@@ -11,6 +11,11 @@ on:
       - 'v*'
       - 'V*'
 
+env:
+  # Use setup-python's Python, not one uv downloads: the macOS arm64
+  # cross-build needs a universal2 Python, which uv doesn't offer.
+  UV_PYTHON_PREFERENCE: only-system
+
 jobs:
   build:
     strategy:
@@ -19,7 +24,9 @@ jobs:
         include:
           - os: windows-latest
             artifact_name: AllInOneSnapchatDownloader-windows
-            artifact_path: dist/AllInOneSnapchatDownloader.exe
+            artifact_path: |
+              dist/AllInOneSnapchatDownloader-Setup.exe
+              dist/AllInOneSnapchatDownloader-windows-portable.zip
           # Intel and Apple Silicon Macs each get their own build; the wrong one
           # gives "app is not supported on this Mac" when double-clicked.
           - os: macos-15-intel
@@ -52,6 +59,8 @@ jobs:
         with:
           python-version: '3.12'
 
+      - uses: astral-sh/setup-uv@v6
+
       # Tk shared libraries needed so the bundled tkinter can load
       - name: Install Tk (Linux)
         if: runner.os == 'Linux'
@@ -59,22 +68,20 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y python3-tk
 
+      - name: Install dependencies
+        run: uv sync --frozen
+
       # numpy publishes both an old-macOS wheel and a macOS 14+ (Accelerate)
-      # wheel; pip picks the newest tag the runner supports, so the app then
+      # wheel; the newest one the runner supports gets picked, so the app then
       # crashes on import for users on macOS 11-13 ("Symbol not found:
-      # ____chkstk_darwin"), silently disabling timezone/GPS support. Install
-      # the low-deployment-target wheel explicitly.
+      # ____chkstk_darwin"), silently disabling timezone/GPS support. Replace
+      # it with the low-deployment-target wheel.
       - name: Install numpy for older macOS
         if: runner.os == 'macOS'
         run: |
-          python -m pip install --upgrade pip
-          python -m pip download numpy --no-deps --only-binary=:all: --platform ${{ matrix.numpy_platform }} --python-version 3.12 -d numpy_wheel
-          pip install numpy_wheel/numpy-*.whl
-
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt pyinstaller
+          version=$(uv run --no-sync python -c "from importlib.metadata import version; print(version('numpy'))")
+          python -m pip download "numpy==$version" --no-deps --only-binary=:all: --platform ${{ matrix.numpy_platform }} --python-version 3.12 -d numpy_wheel
+          uv pip install --reinstall --no-deps numpy_wheel/numpy-*.whl
 
       # PyInstaller can build an arm64 app on Intel, but only if Python and
       # every compiled package contain arm64 code. setup-python's macOS Python
@@ -86,36 +93,38 @@ jobs:
       - name: Merge wheels for cross-building (macOS arm64)
         if: matrix.target_arch == 'arm64'
         run: |
-          pip install delocate
           fetch() {
             local arch=$1 dest=$2 spec=$3 platforms=() v
             for v in 11_0 12_0 13_0 14_0 15_0; do
               platforms+=(--platform "macosx_${v}_${arch}")
             done
-            pip download "$spec" --no-deps --only-binary=:all: --python-version 3.12 "${platforms[@]}" -d "$dest"
+            python -m pip download "$spec" --no-deps --only-binary=:all: --python-version 3.12 "${platforms[@]}" -d "$dest"
           }
           for pkg in numpy pillow av cffi; do
-            version=$(python -c "from importlib.metadata import version; print(version('$pkg'))")
+            version=$(uv run --no-sync python -c "from importlib.metadata import version; print(version('$pkg'))")
             fetch arm64 "wheels/$pkg/arm64" "$pkg==$version"
             fetch x86_64 "wheels/$pkg/x86_64" "$pkg==$version"
-            delocate-merge "wheels/$pkg/arm64/"*.whl "wheels/$pkg/x86_64/"*.whl -w "wheels/$pkg/universal2"
-            pip install --force-reinstall --no-deps "wheels/$pkg/universal2/"*.whl
+            uvx --from delocate delocate-merge "wheels/$pkg/arm64/"*.whl "wheels/$pkg/x86_64/"*.whl -w "wheels/$pkg/universal2"
+            uv pip install --reinstall --no-deps "wheels/$pkg/universal2/"*.whl
           done
 
+      # Skipped for the arm64 cross-build: its FFmpeg can't run on Intel, and
+      # the Intel job runs the same tests.
+      - name: Test
+        if: matrix.target_arch == ''
+        run: |
+          uv run --no-sync installer/build.py --fetch-ffmpeg
+          uv run --no-sync pytest
+
+      - name: Install Inno Setup
+        if: runner.os == 'Windows'
+        run: choco install innosetup --no-progress -y
+
+      # Builds the app, runs the built app's self-test, and packages it.
       - name: Build
         env:
           TARGET_ARCH: ${{ matrix.target_arch }}
-        run: pyinstaller --clean AllInOneSnapchatDownloader.spec
-
-      # Zip/tar the Mac and Linux outputs so executable permissions survive
-      # artifact upload (upload-artifact does not preserve the exec bit).
-      - name: Package (macOS)
-        if: runner.os == 'macOS'
-        run: ditto -c -k --keepParent dist/AllInOneSnapchatDownloader.app "dist/${{ matrix.artifact_name }}.zip"
-
-      - name: Package (Linux)
-        if: runner.os == 'Linux'
-        run: tar -czf dist/AllInOneSnapchatDownloader-linux.tar.gz -C dist AllInOneSnapchatDownloader
+        run: uv run --no-sync installer/build.py ${{ runner.os == 'Windows' && '--require-installer' || '' }}
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
