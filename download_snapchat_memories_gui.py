@@ -2595,11 +2595,20 @@ def _copy_file_with_metadata(src, dst, is_video, date_obj, lat, lon, tz_offset, 
 
 # ==================== Main ====================
 
+def _mark_as_running():
+    """Let the Windows installer and uninstaller notice an open app (AppMutex
+    in installer/windows.iss). Windows releases the mutex when the app exits."""
+    if sys.platform == "win32":
+        import ctypes
+        ctypes.windll.kernel32.CreateMutexW(None, False, "AllInOneSnapchatDownloaderRunning")
+
+
 def main():
     """Main function to run the GUI."""
     if len(sys.argv) == 3 and sys.argv[1] == "--self-test":
         import self_test  # used by installer/build.py to check a finished build
         sys.exit(self_test.run(sys.argv[2]))
+    _mark_as_running()
     root = tk.Tk()
     SnapchatDownloaderGUI(root)
     root.mainloop()

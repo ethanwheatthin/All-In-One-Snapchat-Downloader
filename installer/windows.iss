@@ -29,6 +29,8 @@ SetupIconFile=..\images\icon.ico
 OutputDir=..\dist
 OutputBaseFilename=AllInOneSnapchatDownloader-Setup
 CloseApplications=yes
+; Held by the running app: setup and uninstall ask the user to close it first.
+AppMutex=AllInOneSnapchatDownloaderRunning
 
 [Tasks]
 Name: "desktopicon"; Description: "Add a shortcut to the desktop"

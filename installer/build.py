@@ -74,16 +74,18 @@ def find_iscc():
 
 
 def package_windows(require_installer):
-    shutil.make_archive(str(DIST / f"{APP}-windows-portable"), "zip", DIST, APP)
     iscc = find_iscc()
-    if iscc:
-        subprocess.run([iscc, "/Qp", f"/DAppVersion={app_version()}",
-                        str(ROOT / "installer" / "windows.iss")], check=True)
-    elif require_installer:
+    if not iscc and require_installer:
         sys.exit("Inno Setup not found, so the installer can't be built")
-    else:
+    # Both compress the same folder, so do them at the same time.
+    setup = iscc and subprocess.Popen([iscc, "/Qp", f"/DAppVersion={app_version()}",
+                                       str(ROOT / "installer" / "windows.iss")])
+    shutil.make_archive(str(DIST / f"{APP}-windows-portable"), "zip", DIST, APP)
+    if not setup:
         print("Inno Setup not found: skipped the installer. "
               "Get it with: winget install JRSoftware.InnoSetup")
+    elif setup.wait() != 0:
+        sys.exit("Building the installer failed")
 
 
 def package_macos():
