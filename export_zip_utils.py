@@ -124,21 +124,28 @@ def _strip_prefix(name, prefix):
     return name[len(prefix):] if name.startswith(prefix) else None
 
 
-def looks_like_export_zip(zip_path):
-    """True if the ZIP contains the Snapchat export layout (possibly nested)."""
+def looks_like_export_zip(zip_path, unreadable=None):
+    """True if the ZIP contains the Snapchat export layout (possibly nested).
+
+    If unreadable is a list, a ZIP that can't be opened is appended to it as
+    (file name, reason).
+    """
     try:
         with zipfile.ZipFile(zip_path) as z:
             return zip_wrapper_prefix(z.namelist()) is not None
     except Exception as exc:
-        logging.debug(f"Could not inspect ZIP {zip_path}: {exc}")
+        logging.warning(f"Could not inspect ZIP {zip_path}: {exc}")
+        if unreadable is not None:
+            unreadable.append((os.path.basename(zip_path), str(exc)))
     return False
 
 
-def find_export_zips(directory, errors=None):
+def find_export_zips(directory, errors=None, unreadable=None):
     """Return Snapchat export ZIPs directly inside directory (sorted by name).
 
     If errors is a list, a message is appended when the folder can't be read
     (e.g. a macOS privacy permission denial) instead of failing silently.
+    unreadable likewise collects (file name, reason) for ZIPs that won't open.
     """
     try:
         entries = sorted(os.listdir(directory))
@@ -149,10 +156,42 @@ def find_export_zips(directory, errors=None):
     zips = []
     for entry in entries:
         path = os.path.join(directory, entry)
-        if entry.lower().endswith(".zip") and os.path.isfile(path) \
-                and looks_like_export_zip(path):
+        if entry.lower().endswith(".zip") and not is_macos_metadata(entry) \
+                and os.path.isfile(path) \
+                and looks_like_export_zip(path, unreadable):
             zips.append(path)
     return zips
+
+
+def find_zip_subfolders(directory):
+    """Names of folders directly inside directory that hold export ZIPs."""
+    try:
+        entries = sorted(os.listdir(directory))
+    except OSError:
+        return []
+    return [entry for entry in entries
+            if entry != EXTRACT_DIRNAME
+            and os.path.isdir(os.path.join(directory, entry))
+            and find_export_zips(os.path.join(directory, entry))]
+
+
+def describe_unreadable_zips(unreadable):
+    """One user-facing line about ZIPs that wouldn't open."""
+    name, reason = unreadable[0]
+    more = f" and {len(unreadable) - 1} more" if len(unreadable) > 1 else ""
+    return (f"⚠ Couldn't open {name}{more} ({reason}). "
+            f"Try copying or downloading again.")
+
+
+def explain_missing_zips(directory, unreadable):
+    """Why no export ZIP was usable in directory, or None if there's no clue."""
+    if unreadable:
+        return describe_unreadable_zips(unreadable)
+    subfolders = find_zip_subfolders(directory)
+    if subfolders:
+        return (f"⚠ Your export ZIPs are in a subfolder. "
+                f"Select this folder instead: {subfolders[0]}")
+    return None
 
 
 def total_zip_size(zip_paths):

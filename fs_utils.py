@@ -3,9 +3,26 @@
 Kept dependency-free so every module (including the GUI) can import it.
 """
 
+import logging
 import os
+import shutil
 
-__all__ = ["is_macos_metadata", "drop_macos_metadata"]
+__all__ = ["copy_file", "is_macos_metadata", "drop_macos_metadata"]
+
+
+def copy_file(src, dst):
+    """Copy src to dst, keeping timestamps and flags where the drive allows it.
+
+    shutil.copy2 raises when only the metadata step fails, although the
+    contents are already copied. macOS does this ("[Errno 22] Invalid
+    argument") on drives that reject its file flags. Only a failure to copy
+    the contents is an error here.
+    """
+    shutil.copyfile(src, dst)
+    try:
+        shutil.copystat(src, dst)
+    except OSError as exc:
+        logging.debug(f"Copied {src} without all of its file metadata: {exc}")
 
 
 def is_macos_metadata(name):

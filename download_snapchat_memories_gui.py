@@ -116,7 +116,7 @@ import snap_utils, exif_utils, video_utils, zip_utils, downloader
 import chat_media_utils
 import export_zip_utils
 import segment_utils
-from fs_utils import is_macos_metadata
+from fs_utils import copy_file, is_macos_metadata
 from subprocess_env import clean_subprocess_env
 
 
@@ -1069,12 +1069,14 @@ class SnapchatDownloaderGUI:
         files, and auto-locate memories_history.json."""
         # A folder of export ZIPs wins even if a previous run already
         # extracted some of them.
-        if self._detect_export_zips(directory):
+        unreadable = []
+        if self._detect_export_zips(directory, unreadable):
             return
         folders = find_memories_folders(directory)
         if not folders:
             self.memories_section_info.config(
-                text="⚠ No memories files found — select the folder of export "
+                text=export_zip_utils.explain_missing_zips(directory, unreadable)
+                or "⚠ No memories files found — select the folder of export "
                      "ZIPs, the memories/ folder, or its parent"
             )
         elif len(folders) == 1:
@@ -1128,16 +1130,18 @@ class SnapchatDownloaderGUI:
             pass
         return None
 
-    def _detect_export_zips(self, directory):
+    def _detect_export_zips(self, directory, unreadable):
         """If directory holds Snapchat export ZIPs, prep them for local mode.
 
         Pulls the small json/ folder out of the ZIPs right away so
         memories_history.json can be inspected and the wizard can
         validate — the full (multi-GB) extraction happens when
         processing starts. Returns True if export ZIPs were found.
+        ZIPs that won't open are added to the unreadable list.
         """
         read_errors = []
-        zips = export_zip_utils.find_export_zips(directory, errors=read_errors)
+        zips = export_zip_utils.find_export_zips(
+            directory, errors=read_errors, unreadable=unreadable)
         if read_errors:
             self.memories_section_info.config(
                 text=f"⚠ {read_errors[0]} — on macOS, allow the app access to this "
@@ -1149,18 +1153,20 @@ class SnapchatDownloaderGUI:
         size = export_zip_utils.format_size(export_zip_utils.total_zip_size(zips))
         dest = export_zip_utils.default_extract_root(directory)
         json_path = export_zip_utils.extract_memories_json(zips, dest)
+        warning = ("\n" + export_zip_utils.describe_unreadable_zips(unreadable)
+                   if unreadable else "")
         if json_path:
             self.json_path.set(json_path)
             self.memories_section_info.config(
                 text=f"✓ {len(zips)} Snapchat export ZIP(s) found ({size}) — "
                      f"memories_history.json located inside. ZIPs are extracted "
-                     f"automatically when processing starts."
+                     f"automatically when processing starts.{warning}"
             )
         else:
             self.memories_section_info.config(
                 text=f"✓ {len(zips)} Snapchat export ZIP(s) found ({size}) — "
                      f"they are extracted automatically when processing starts. "
-                     f"No memories_history.json inside; select it below."
+                     f"No memories_history.json inside; select it below.{warning}"
             )
         return True
 
@@ -1173,11 +1179,13 @@ class SnapchatDownloaderGUI:
         if not directory:
             return
         # Accept the export root too — descend into chat_media/ if present.
+        read_errors, unreadable = [], []
         direct = os.path.join(directory, "chat_media")
         if os.path.isdir(direct):
             directory = direct
         elif not os.path.basename(directory).lower() == "chat_media":
-            zips = export_zip_utils.find_export_zips(directory)
+            zips = export_zip_utils.find_export_zips(
+                directory, errors=read_errors, unreadable=unreadable)
             if zips:
                 size = export_zip_utils.format_size(
                     export_zip_utils.total_zip_size(zips))
@@ -1185,9 +1193,17 @@ class SnapchatDownloaderGUI:
                 self.chat_media_section_info.config(
                     text=f"✓ {len(zips)} Snapchat export ZIP(s) found ({size}) — "
                          f"they are extracted automatically when processing starts"
+                         + ("\n" + export_zip_utils.describe_unreadable_zips(unreadable)
+                            if unreadable else "")
                 )
                 return
         self.chat_media_path.set(directory)
+        if read_errors:
+            self.chat_media_section_info.config(
+                text=f"⚠ {read_errors[0]} — on macOS, allow the app access to this "
+                     f"folder in System Settings → Privacy & Security → Files and Folders"
+            )
+            return
 
         # Immediate feedback: file count + whether chat history JSON was found
         try:
@@ -1197,7 +1213,8 @@ class SnapchatDownloaderGUI:
             json_dir = chat_media_utils.find_export_json_dir(directory)
             if n_standalone + n_zip == 0:
                 self.chat_media_section_info.config(
-                    text="⚠ No chat media files found — select the chat_media/ folder from your export"
+                    text=export_zip_utils.explain_missing_zips(directory, unreadable)
+                    or "⚠ No chat media files found — select the chat_media/ folder from your export"
                 )
             elif json_dir:
                 self.chat_media_section_info.config(
@@ -2333,7 +2350,10 @@ class SnapchatDownloaderGUI:
         and return that path. Returns root_dir unchanged when it holds no
         export ZIPs, or None if the user hit Stop mid-extraction.
         """
-        zips = export_zip_utils.find_export_zips(root_dir)
+        unreadable = []
+        zips = export_zip_utils.find_export_zips(root_dir, unreadable=unreadable)
+        for name, reason in unreadable:
+            self.log(f"⚠ Skipping ZIP that couldn't be opened: {name} ({reason})")
         if not zips:
             return root_dir
         dest = export_zip_utils.default_extract_root(root_dir)
@@ -2958,7 +2978,7 @@ class SnapchatDownloaderGUI:
                 unmatched_dir.mkdir(exist_ok=True)
                 for ov in unmatched_overlays:
                     try:
-                        shutil.copy2(ov["path"], unmatched_dir / ov["fname"])
+                        copy_file(ov["path"], unmatched_dir / ov["fname"])
                     except Exception:
                         pass
                 self.log(f"\nℹ {len(unmatched_overlays)} caption overlay(s) could not be "
@@ -3096,7 +3116,7 @@ class SnapchatDownloaderGUI:
                     extra_dir.mkdir(parents=True, exist_ok=True)
                     for written in (out_file, str(dest_dir / f"{date_str}_{idx}_original{ext}")):
                         if os.path.exists(written):
-                            shutil.copy2(written, extra_dir / os.path.basename(written))
+                            copy_file(written, extra_dir / os.path.basename(written))
                     log_local(f"  ✓ Also sent to \"{extra}\" → copied")
 
             return logs, True, False
@@ -3293,7 +3313,7 @@ def _apply_file_metadata(path, is_video, date_obj, lat, lon, tz_offset, log_fn):
 
 def _copy_file_with_metadata(src, dst, is_video, date_obj, lat, lon, tz_offset, log_fn):
     """Copy src → dst and apply metadata."""
-    shutil.copy2(src, dst)
+    copy_file(src, dst)
     _apply_file_metadata(dst, is_video, date_obj, lat, lon, tz_offset, log_fn)
 
 

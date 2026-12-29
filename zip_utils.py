@@ -9,7 +9,7 @@ import sys
 import subprocess
 from datetime import datetime
 
-from fs_utils import is_macos_metadata
+from fs_utils import copy_file, is_macos_metadata
 from subprocess_env import clean_subprocess_env
 import video_utils
 
@@ -157,7 +157,7 @@ def set_aside_overlay(overlay_path, output_root):
                 return dest  # already set aside on an earlier run
             dest = dest_dir / f"{src.stem}_{n}{src.suffix}"
             n += 1
-        shutil.copy2(src, dest)
+        copy_file(src, dest)
         return dest
     except Exception as e:
         logging.warning(f"Could not set aside overlay {overlay_path}: {e}")
