@@ -22,7 +22,7 @@ A free desktop app for Windows, macOS, and Linux that turns your Snapchat data e
 - [Memories](#memories)
 - [Chat media](#chat-media)
 - [What happens to your files](#what-happens-to-your-files)
-- [FFmpeg and VLC](#ffmpeg-and-vlc)
+- [FFmpeg](#ffmpeg)
 - [Platform notes](#platform-notes): [macOS](#macos), [Linux](#linux)
 - [Troubleshooting and FAQ](#troubleshooting-and-faq)
 - [Development](#development)
@@ -36,13 +36,13 @@ Prefer video? Watch the [YouTube tutorial](https://www.youtube.com/watch?v=O32IF
 
    | Your computer | File |
    |---|---|
-   | Windows | `AllInOneSnapchatDownloader.exe` |
+   | Windows | `AllInOneSnapchatDownloader-Setup.exe` |
    | Mac with Apple Silicon (M1 or later) | `AllInOneSnapchatDownloader-macos-arm64.zip` |
    | Mac with Intel | `AllInOneSnapchatDownloader-macos-intel.zip` |
    | Linux (x86-64) | `AllInOneSnapchatDownloader-linux.tar.gz` |
 
    The macOS and Linux builds are in alpha and need testers. Windows or macOS may [block the app the first time you open it](#if-windows-or-macos-blocks-the-app).
-3. **Open the app.** If it says FFmpeg or VLC is missing, click **Download for me**.
+3. **Open the app.** On Windows, run the setup file first; it doesn't need administrator rights. Everything the app needs is included.
 4. **Follow the four steps**: choose a task, select your folder of ZIPs, choose where to save, and start.
 
 ## What it does
@@ -115,14 +115,14 @@ Or [Buy Me a Coffee](https://buymeacoffee.com/ethancollins).
 
 ## If Windows or macOS blocks the app
 
-The app isn't signed with a paid developer certificate, so your computer may refuse to open it the first time. Before you allow it, make sure you downloaded it from this project's [releases page](https://github.com/ethanwheatthin/All-In-One-Snapchat-Downloader/releases/latest).
+The app isn't signed with a paid developer certificate, so your computer may refuse to open it (or its setup file) the first time. Before you allow it, make sure you downloaded it from this project's [releases page](https://github.com/ethanwheatthin/All-In-One-Snapchat-Downloader/releases/latest).
 
 ### Windows: "Windows protected your PC"
 
 1. Click **More info**.
 2. Click **Run anyway**.
 
-If there's no **Run anyway** button, right-click the `.exe` → **Properties**, tick **Unblock** at the bottom of the **General** tab, click **OK**, and open the app again.
+If there's no **Run anyway** button, right-click the setup file → **Properties**, tick **Unblock** at the bottom of the **General** tab, click **OK**, and open it again.
 
 If your browser blocks the download, open its downloads list and choose to keep the file.
 
@@ -153,7 +153,7 @@ See also [Apple's guide to opening apps safely](https://support.apple.com/en-us/
 
 ### 1. Task
 
-Choose **Memories** or **Chat media**. This step also checks for [FFmpeg and VLC](#ffmpeg-and-vlc) and offers to install whatever is missing.
+Choose **Memories** or **Chat media**.
 
 ### 2. Source
 
@@ -163,7 +163,7 @@ Select the folder containing your `mydata~*.zip` files. For Memories, the app co
 
 ### 3. Options
 
-Choose where to save the finished files and what to do with captions and stickers:
+Choose where to save the finished files and what to do with captions and stickers. Files go to a `Snapchat Memories` folder in your Pictures unless you change it. If OneDrive manages your Pictures folder, the default is your user folder instead, so your library isn't uploaded.
 
 - **With overlay only** (default): merges captions and stickers onto your media
 - **Original only**: saves the photo or video without them
@@ -171,7 +171,7 @@ Choose where to save the finished files and what to do with captions and sticker
 
 ![The Options step](images/wizard_step3_options.png)
 
-The defaults under **Advanced options** suit most people:
+The defaults under **Advanced options** suit most people. Click it to see or change them:
 
 | Option | Default | What it does |
 |---|---|---|
@@ -186,7 +186,7 @@ The defaults under **Advanced options** suit most people:
 
 ### 4. Run
 
-Review the summary and start. The log shows what happens to each file, and **Open save folder** takes you to the results.
+Review the summary and start. If the drive looks too full, the app warns you first. The log shows what happens to each file, and **Open save folder** takes you to the results.
 
 ![The Run step, ready to start](images/wizard_step4_run.png)
 
@@ -287,39 +287,17 @@ Some files can't be handled normally:
 
 Found a file that doesn't match your original? Please [open an issue](https://github.com/ethanwheatthin/All-In-One-Snapchat-Downloader/issues).
 
-## FFmpeg and VLC
+## FFmpeg
 
-The app uses these two free tools for video. The **Task** step checks for both.
+The app uses [FFmpeg](https://ffmpeg.org/), a free video tool, to merge captions onto videos, use animated stickers, and join split videos. It is included in every download, so there is nothing to install.
 
-- **FFmpeg** is the important one. Without it, the app can't merge captions onto videos, use animated stickers, or join split videos.
-- **VLC** is a backup for converting videos when the other converters fail.
-
-Click **Download for me** to install either one:
-
-| | FFmpeg | VLC |
-|---|---|---|
-| Windows | Portable copy in the app's data folder | Installed with winget |
-| macOS | Portable copy in the app's data folder | Copied to `~/Applications` |
-| Linux | Portable copy in the app's data folder (x86-64 only) | Use your package manager |
-
-The portable FFmpeg is about 40 MB and doesn't need administrator rights.
-
-To install them yourself, run the command for your system and click **Re-check**. If the tool still isn't found, restart the app.
-
-| | FFmpeg | VLC |
-|---|---|---|
-| Windows (PowerShell) | `winget install --exact --id Gyan.FFmpeg` | `winget install --exact --id VideoLAN.VLC` |
-| macOS (Homebrew) | `brew install ffmpeg` | `brew install --cask vlc` |
-| Debian/Ubuntu | `sudo apt install ffmpeg` | `sudo apt install vlc` |
-| Fedora | `sudo dnf install ffmpeg` | `sudo dnf install vlc` |
-| Arch | `sudo pacman -S ffmpeg` | `sudo pacman -S vlc` |
+FFmpeg is a separate program under the GPL. Its licence and build details are in the app's `ffmpeg` folder. The builds come from [ffmpeg-static](https://github.com/eugeneware/ffmpeg-static).
 
 ## Platform notes
 
 ### macOS
 
 - **Choose the build that matches your chip.** The wrong one says "This application is not supported on this Mac." Check under **Apple menu → About This Mac**.
-- **FFmpeg is installed but not found:** apps opened by double-clicking don't see your Terminal's `PATH`. The app checks Homebrew's usual folders itself. If yours is installed elsewhere, use **Download for me**.
 
 ### Linux
 
@@ -327,7 +305,7 @@ Extract the download and run it:
 
 ```bash
 tar -xzf AllInOneSnapchatDownloader-linux.tar.gz
-./AllInOneSnapchatDownloader
+./AllInOneSnapchatDownloader/AllInOneSnapchatDownloader
 ```
 
 **Supported Linux versions.** The app needs the same glibc version as the system it was built on, or newer. On an older system it fails with an error like `version 'GLIBC_2.42' not found`. Check yours with `ldd --version`.
@@ -341,7 +319,7 @@ On an older system such as Ubuntu 22.04, [run from source](#run-from-source) ins
 
 ## Troubleshooting and FAQ
 
-If something goes wrong, **Open debug.log** on the Options and Run steps has the details. The log can contain file paths, usernames, and locations, so check it before attaching it to a [GitHub issue](https://github.com/ethanwheatthin/All-In-One-Snapchat-Downloader/issues).
+If something goes wrong, **Open log** on the Run step has the details. The log can contain file paths, usernames, and locations, so check it before attaching it to a [GitHub issue](https://github.com/ethanwheatthin/All-In-One-Snapchat-Downloader/issues).
 
 ### Getting your export
 
@@ -360,7 +338,7 @@ No. Snapchat's data export doesn't support My Eyes Only, so this app can't proce
 
 ### Running the app
 
-**Windows or Chrome says the `.exe` is dangerous. Is it safe?**
+**Windows or Chrome says the download is dangerous. Is it safe?**
 Unsigned apps packaged this way are often flagged by mistake. See [how to open it](#if-windows-or-macos-blocks-the-app). If you'd rather not run the download, you can [run it from source](#run-from-source) or [build it yourself](#build-the-app).
 
 **It says there are no download links, or skips every file with "no download URL found".**
@@ -386,53 +364,48 @@ Snapchat sometimes exports these in an old or encrypted format that the app can'
 **Will it find duplicates in my existing photo library?**
 No. The skip options only check the app's own save folder.
 
-**Can I uninstall FFmpeg and VLC afterward?**
-Yes. Your finished files don't need them.
+**How do I uninstall the app?**
+On Windows, use **Settings → Apps → Installed apps**. On macOS and Linux, delete the app. Your finished files stay where they are.
+
+**I can't use the Windows installer. Is there another way?**
+Yes. Download `AllInOneSnapchatDownloader-windows-portable.zip` from the same page, right-click it → **Extract All**, and open `AllInOneSnapchatDownloader.exe` in the extracted folder.
 
 **Is my data sent anywhere?**
-No. All processing happens on your computer. The app only goes online to fetch memories from Snapchat, if you choose that method, and to download FFmpeg or VLC when you ask it to.
+No. All processing happens on your computer. The app only goes online to fetch memories from Snapchat, if you choose that method.
 
 ## Development
 
 ### Run from source
 
-Releases are built with Python 3.12.
+You need [uv](https://docs.astral.sh/uv/getting-started/installation/). It installs the right Python version and all dependencies for you.
 
 ```bash
 git clone https://github.com/ethanwheatthin/All-In-One-Snapchat-Downloader.git
 cd All-In-One-Snapchat-Downloader
-pip install -r requirements.txt
-python download_snapchat_memories_gui.py
+uv run download_snapchat_memories_gui.py
 ```
 
-The app also needs Tkinter, which some Python installs leave out:
-
-- **macOS:** use Python from [python.org](https://www.python.org/downloads/), or run `brew install python-tk`. Avoid the old system Python, whose Tk is buggy.
-- **Debian/Ubuntu:** `sudo apt install python3-tk`
-- **Fedora:** `sudo dnf install python3-tkinter`
-- **Arch:** `sudo pacman -S tk`
+If FFmpeg isn't installed, the app offers to download it.
 
 ### Run the tests
 
 ```bash
-python -m pytest tests/
+uv run pytest
 ```
+
+The tests use the FFmpeg version that ships in the app if you've run `uv run installer/build.py --fetch-ffmpeg`, and the one on your computer otherwise.
 
 ### Build the app
 
 ```bash
-pip install pyinstaller
-
-# Windows
-build_exe.bat
-
-# macOS / Linux
-sh build_mac_linux.sh
+uv run installer/build.py
 ```
 
-The result is saved in `dist/`. Build settings live in `AllInOneSnapchatDownloader.spec`. Build on the operating system you're targeting. A Linux build runs only on systems with the same glibc version or newer.
+This downloads the pinned FFmpeg, builds the app, runs the finished app's self-test, and packages it into `dist/`. App contents are defined in `AllInOneSnapchatDownloader.spec`. On Windows, the setup file also needs [Inno Setup](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`); without it you only get the portable ZIP.
 
-Pushing a version tag (`v*`) makes [GitHub Actions](.github/workflows/build.yml) build all four downloads and attach them to the release.
+Build on the operating system you're targeting. A Linux build runs only on systems with the same glibc version or newer.
+
+Pushing a version tag (`v*`) makes [GitHub Actions](.github/workflows/build.yml) build all the downloads and attach them to the release.
 
 ### Contributing
 
