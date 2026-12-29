@@ -552,7 +552,7 @@ def set_video_metadata(file_path, date_obj, latitude, longitude, timezone_offset
             os.remove(backup_path)
             logging.info("Successfully set video metadata using mutagen: %s", file_path)
             return True
-        except Exception as e:
+        except Exception:
             logging.exception("Error writing mutagen metadata, restoring backup if any: %s", file_path)
             if os.path.exists(backup_path):
                 try:

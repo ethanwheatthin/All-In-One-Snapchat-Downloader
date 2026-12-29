@@ -114,6 +114,7 @@ jobs:
         if: matrix.target_arch == ''
         run: |
           uv run --no-sync installer/build.py --fetch-ffmpeg
+          uv run --no-sync ruff check
           uv run --no-sync pytest
 
       - name: Install Inno Setup

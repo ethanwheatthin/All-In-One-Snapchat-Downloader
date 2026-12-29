@@ -1,7 +1,6 @@
 import os
 import logging
 from datetime import datetime, timezone
-from pathlib import Path
 
 # Optional timezone support
 HAS_TIMEZONE_SUPPORT = False
@@ -149,18 +148,6 @@ def parse_location(location_str):
         return lat, lon
     except Exception:
         return None, None
-
-
-def decimal_to_dms(decimal):
-    """Convert decimal degrees to degrees, minutes, seconds format for EXIF."""
-    decimal = float(decimal)
-    decimal = abs(decimal)
-
-    degrees = int(decimal)
-    minutes = int((decimal - degrees) * 60)
-    seconds = ((decimal - degrees) * 60 - minutes) * 60
-
-    return ((degrees, 1), (minutes, 1), (int(seconds * 100), 100))
 
 
 def set_file_timestamps(file_path, date_obj):

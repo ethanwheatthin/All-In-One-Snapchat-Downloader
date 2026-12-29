@@ -14,7 +14,7 @@ import threading
 import time
 import webbrowser
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk
 
 import video_utils
 import tool_installer
@@ -38,17 +38,6 @@ README_URL = "https://github.com/ethanwheatthin/All-In-One-Snapchat-Downloader"
 GUIDE_GET_DATA = README_URL + "#get-your-snapchat-export"
 GUIDE_LOCAL_FILES = README_URL + "#which-method-to-choose"
 GUIDE_CHAT_MEDIA = README_URL + "#chat-media"
-
-
-def small_button(parent, text, command, bg):
-    """Compact coloured button. Tk on macOS ignores bg/fg on tk.Button (the
-    label renders white-on-white), so use a themed ttk button there."""
-    if sys.platform == "darwin":
-        return ttk.Button(parent, text=text, command=command,
-                          style="Secondary.TButton")
-    return tk.Button(parent, text=text, command=command, font=("Segoe UI", 8),
-                     cursor="hand2", relief=tk.FLAT, bg=bg, fg="#ffffff",
-                     activebackground=bg, activeforeground="#ffffff", padx=10)
 
 
 VENMO_URL = "https://account.venmo.com/u/ethan-c"

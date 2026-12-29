@@ -4,9 +4,6 @@ import time
 import requests
 from pathlib import Path
 import zip_utils
-import snap_utils
-from pathlib import Path
-import tempfile
 import threading
 
 # Thread-local storage for unique temporary file suffixes

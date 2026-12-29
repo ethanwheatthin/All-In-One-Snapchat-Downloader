@@ -2,7 +2,6 @@
 Issue #14: H.264/AAC sources must not be re-encoded; HEVC is transcoded by
 default; audio is stream-copied; MP4 outputs carry +faststart.
 """
-import hashlib
 import os
 import shutil
 import subprocess

@@ -29,7 +29,6 @@ import json
 import logging
 import os
 import re
-import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -44,7 +43,6 @@ except Exception:
     HAS_PIL = False
 
 VIDEO_EXTS = ('.mp4', '.mov', '.m4v', '.avi', '.mkv', '.webm')
-IMAGE_EXTS = ('.jpg', '.jpeg', '.png', '.webp', '.gif', '.heic')
 
 _B_RE = re.compile(r'^(\d{4}-\d{2}-\d{2})_(b~[^.]+)\.(\w+)$')
 # id part variants seen in real exports:

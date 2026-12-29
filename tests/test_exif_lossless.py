@@ -4,7 +4,6 @@ Writing EXIF metadata must never re-encode the JPEG (issue #19).
 The compressed image data (everything from the first SOS marker on) has to
 come out byte-identical; only the Exif APP1 segment may change.
 """
-import io
 import os
 import struct
 import sys

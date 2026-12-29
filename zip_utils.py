@@ -5,7 +5,6 @@ from pathlib import Path
 import zipfile
 import tempfile
 import re
-import sys
 import subprocess
 from datetime import datetime
 
@@ -31,7 +30,7 @@ def extract_media_from_zip(zip_path, output_path):
             media_extensions = ('.jpg', '.jpeg', '.png', '.mp4', '.mov', '.m4v', '.heic')
             media_files = [f for f in file_list if f.lower().endswith(media_extensions)]
             if not media_files:
-                logging.warning(f"No media files found in ZIP archive")
+                logging.warning("No media files found in ZIP archive")
                 return False
             media_file = media_files[0]
             logging.info(f"Extracting: {media_file}")
