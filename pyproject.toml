@@ -1,0 +1,29 @@
+[project]
+name = "all-in-one-snapchat-downloader"
+version = "10.1.0"
+description = "Turn a Snapchat data export into an organized photo and video library"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "av",
+    "mutagen",
+    "piexif",
+    "pillow",
+    "pytz>=2021.3",
+    "requests",
+    "timezonefinder>=6.0.0",
+    "tzlocal>=4.0.0",
+]
+
+[dependency-groups]
+dev = [
+    "pyinstaller>=6",
+    "pytest>=7.0.0",
+]
+
+# A set of scripts, not an installable package.
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
