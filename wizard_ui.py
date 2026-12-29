@@ -383,12 +383,12 @@ class TaskStep(WizardStep):
         self._cards = {}
         self._cards["memories"] = self._choice_card(
             row, 0, "🖼", "Memories",
-            "Download your memories export from Snapchat, or apply metadata "
-            "to memories you already downloaded.")
+            "Restore dates, locations and captions on the photos and videos "
+            "you saved in Snapchat.")
         self._cards["chatmedia"] = self._choice_card(
             row, 1, "💬", "Chat media",
-            "Merge captions and fix timestamps for the chat_media folder "
-            "of your export.")
+            "Do the same for the photos and videos you sent and received "
+            "in chats.")
 
         self._highlight(self.app.task_choice.get())
         self.tools_card = None
@@ -848,8 +848,7 @@ class OptionsStep(WizardStep):
         out_card = self.card()
         self.heading(out_card, "Save location")
         self.path_row(out_card, app.output_path, app.browse_output,
-                      extra_buttons=[("Open", app.open_output_dir),
-                                     ("Open debug.log", app.open_debug_log)])
+                      extra_buttons=[("Open", app.open_output_dir)])
         self.info(out_card, "Processed files are written here, organized by year.")
 
         overlay_card = self.card()
@@ -864,7 +863,7 @@ class OptionsStep(WizardStep):
 
         adv_card = self.card()
         self._adv_open = False
-        self.adv_toggle = tk.Label(adv_card, text="▸  Advanced options", bg=CARD, fg=PRIMARY,
+        self.adv_toggle = tk.Label(adv_card, text="▸  Advanced options (the defaults suit most people)", bg=CARD, fg=PRIMARY,
                                    font=("Segoe UI", 10, "bold"), cursor="hand2")
         self.adv_toggle.pack(anchor=tk.W)
         self.adv_toggle.bind("<Button-1>", lambda _e: self._toggle_advanced())
@@ -927,9 +926,6 @@ class OptionsStep(WizardStep):
             self.adv_frame, text="Use GPS coordinates to determine local timezone (recommended)",
             variable=app.use_gps_tz, style="Card.TCheckbutton")
 
-        # Open by default so the video quality / iCloud choice is visible.
-        self._toggle_advanced()
-
 
     def _toggle_advanced(self):
         self._adv_open = not self._adv_open
@@ -938,7 +934,7 @@ class OptionsStep(WizardStep):
             self.adv_frame.pack(fill=tk.X, pady=(10, 0))
             self._layout_advanced()
         else:
-            self.adv_toggle.config(text="▸  Advanced options")
+            self.adv_toggle.config(text="▸  Advanced options (the defaults suit most people)")
             self.adv_frame.pack_forget()
 
     def _layout_advanced(self):
@@ -1024,7 +1020,7 @@ class RunStep(WizardStep):
         app.stop_btn.pack(side=tk.LEFT)
         ttk.Button(controls, text="📂 Open save folder", command=app.open_output_dir,
                    style="Secondary.TButton").pack(side=tk.RIGHT)
-        ttk.Button(controls, text="Open debug.log", command=app.open_debug_log,
+        ttk.Button(controls, text="Open log", command=app.open_debug_log,
                    style="Secondary.TButton").pack(side=tk.RIGHT, padx=(0, 10))
 
         app.progress_bar = ttk.Progressbar(run_card, style="Custom.Horizontal.TProgressbar",

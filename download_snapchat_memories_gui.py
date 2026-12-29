@@ -12,11 +12,14 @@ import time
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 import logging
+from logging.handlers import RotatingFileHandler
 import zipfile
 import tempfile
 import re
 import webbrowser
 import sys
+
+import tool_installer
 
 # For PIL and piexif: detect availability separately
 HAS_PIEXIF = False
@@ -51,49 +54,59 @@ try:
 except ImportError:
     HAS_PYAV = False
 
-def get_app_base_dir():
-    """Base directory for default output and the debug log.
+def default_output_dir():
+    """Where finished files go unless the user picks another folder.
 
-    Launched from a terminal, the current working directory is used so files
-    land where the user ran the app. A double-clicked macOS .app (and some
-    Linux launchers) starts with cwd at '/' or another unwritable location,
-    so fall back to the user's home directory in that case.
+    The Pictures folder, except when it's synced to the cloud (OneDrive often
+    takes it over on Windows): a whole library could fill the user's cloud
+    storage, and the app promises that nothing gets uploaded.
     """
-    try:
-        cwd = Path.cwd()
-    except OSError:
-        return Path.home()
-    if cwd != Path(cwd.anchor) and _dir_is_writable(cwd):
-        return cwd
-    return Path.home()
+    pictures = Path.home() / "Pictures"
+    base = Path.home()
+    if pictures.is_dir() and not _pictures_moved_by_windows(pictures):
+        base = pictures
+    return str(base / "Snapchat Memories")
 
 
-def _dir_is_writable(path):
-    """Really try to create a file: os.access(W_OK) is unreliable on Windows
-    (e.g. it reports C:\\Program Files\\... as writable for ACL-protected dirs)."""
-    probe = Path(path) / f".write_test_{os.getpid()}"
+def _pictures_moved_by_windows(pictures):
+    """True when Windows' Pictures folder isn't the local one, e.g. OneDrive."""
+    if sys.platform != "win32":
+        return False
+    import winreg
     try:
-        with open(probe, "w"):
-            pass
-        probe.unlink()
-        return True
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as key:
+            current = winreg.ExpandEnvironmentStrings(winreg.QueryValueEx(key, "My Pictures")[0])
     except OSError:
         return False
+    return os.path.normcase(os.path.normpath(current)) != os.path.normcase(str(pictures))
 
 
-APP_BASE_DIR = get_app_base_dir()
+# The log and settings live in the per-user app data folder, so they are in the
+# same place however the app is started.
+APP_BASE_DIR = Path(tool_installer.app_data_dir())
+try:
+    APP_BASE_DIR.mkdir(parents=True, exist_ok=True)
+except OSError:
+    APP_BASE_DIR = Path.home()
 LOG_FILE = str(APP_BASE_DIR / "debug.log")
-DEFAULT_OUTPUT_DIR = str(APP_BASE_DIR / "downloads")
+DEFAULT_OUTPUT_DIR = default_output_dir()
 SETTINGS_FILE = str(APP_BASE_DIR / "gui_settings.json")
+
+
+def _log_file_handler(path):
+    # Capped, because the log is kept between runs: 20 MB plus one older file.
+    return RotatingFileHandler(path, maxBytes=20_000_000, backupCount=1, encoding="utf-8")
+
 
 # Configure logging (never let an unwritable log location stop the app)
 _log_handlers = [logging.StreamHandler()]  # Log to console
 try:
-    _log_handlers.insert(0, logging.FileHandler(LOG_FILE))  # Log to a file
+    _log_handlers.insert(0, _log_file_handler(LOG_FILE))  # Log to a file
 except OSError:
     LOG_FILE = str(Path.home() / "debug.log")
     try:
-        _log_handlers.insert(0, logging.FileHandler(LOG_FILE))
+        _log_handlers.insert(0, _log_file_handler(LOG_FILE))
     except OSError:
         pass
 logging.basicConfig(
@@ -116,7 +129,7 @@ from subprocess_env import clean_subprocess_env, run_tool, stop_running_tools
 def _is_main_media(fname):
     """A processable original (-main) media file, not a macOS sidecar."""
     return "-main" in fname and not is_macos_metadata(fname)
-from wizard_ui import (ScrollableFrame, WizardController,
+from wizard_ui import (ScrollableFrame, resource_path, WizardController,
                        TaskStep, SourceStep, OptionsStep, RunStep)
 
 def parse_date(date_str):
@@ -791,6 +804,7 @@ class SnapchatDownloaderGUI:
         self.root.geometry("1000x800")
         self.root.resizable(True, True)
         self.root.minsize(900, 700)
+        self._set_window_icon()
         
         # Variables
         self.json_path = tk.StringVar()
@@ -856,6 +870,13 @@ class SnapchatDownloaderGUI:
         # Setup cleanup handler for orphaned processes
         self.root.protocol("WM_DELETE_WINDOW", self.on_closing)
     
+    def _set_window_icon(self):
+        try:
+            self._icon = tk.PhotoImage(file=resource_path(os.path.join("images", "icon.png")))
+            self.root.iconphoto(True, self._icon)
+        except Exception:
+            pass  # cosmetic only
+
     def setup_styles(self):
         """Configure ttk styles for a modern look."""
         style = ttk.Style()
@@ -1206,7 +1227,7 @@ class SnapchatDownloaderGUI:
     
     def browse_output(self):
         """Open dialog to select output directory."""
-        directory = filedialog.askdirectory(title="Select Output Directory")
+        directory = filedialog.askdirectory(title="Choose where to save your photos and videos")
         if directory:
             self.output_path.set(directory)
 
@@ -1233,10 +1254,10 @@ class SnapchatDownloaderGUI:
             messagebox.showerror("Error", f"Could not open folder: {e}")
     
     def open_debug_log(self):
-        """Open the debug.log file with the default text editor."""
+        """Open the log file with the default text editor."""
         log_path = LOG_FILE
         if not os.path.exists(log_path):
-            messagebox.showinfo("Log Not Found", "debug.log doesn't exist yet. It will be created when you start a download.")
+            messagebox.showinfo("No log yet", "The log is created when you start.")
             return
         try:
             # Windows - open with default text editor
@@ -1250,7 +1271,7 @@ class SnapchatDownloaderGUI:
             # Linux
             subprocess.run(['xdg-open', log_path], env=clean_subprocess_env())
         except Exception as e:
-            messagebox.showerror("Error", f"Could not open debug.log: {e}")
+            messagebox.showerror("Error", f"Could not open the log: {e}")
     
     def log(self, message, *, refresh=True):
         """Add message to log area.
@@ -1294,35 +1315,40 @@ class SnapchatDownloaderGUI:
         # require memories_history.json.
         if mode != "chatmedia":
             if not json_file:
-                messagebox.showerror("Error", "Please select a JSON file")
+                messagebox.showerror("Something is missing", "Go back to the Source step and choose your Snapchat export.")
                 return
 
             if not os.path.exists(json_file):
-                messagebox.showerror("Error", f"JSON file not found: {json_file}")
+                messagebox.showerror("File not found", f"This file has been moved or deleted:\n\n{json_file}\n\nGo back to the Source step and choose your Snapchat export again.")
                 return
 
         if not output_dir:
-            messagebox.showerror("Error", "Please select an output directory")
+            messagebox.showerror("Something is missing", "Go back to the Options step and choose where to save your files.")
             return
 
         # Local-files mode extra validation
         if mode == "local":
             memories_dir = self.memories_path.get()
             if not memories_dir:
-                messagebox.showerror("Error", "Please select the memories/ folder")
+                messagebox.showerror("Something is missing", "Go back to the Source step and choose the folder with your Snapchat ZIP files.")
                 return
             if not os.path.isdir(memories_dir):
-                messagebox.showerror("Error", f"Memories folder not found: {memories_dir}")
+                messagebox.showerror("Folder not found", f"This folder has been moved or deleted:\n\n{memories_dir}\n\nIf it is on a USB drive, check that the drive is connected.")
                 return
 
         if mode == "chatmedia":
             chat_media_dir = self.chat_media_path.get()
             if not chat_media_dir:
-                messagebox.showerror("Error", "Please select the chat_media/ folder")
+                messagebox.showerror("Something is missing", "Go back to the Source step and choose the folder with your Snapchat ZIP files.")
                 return
             if not os.path.isdir(chat_media_dir):
-                messagebox.showerror("Error", f"Chat media folder not found: {chat_media_dir}")
+                messagebox.showerror("Folder not found", f"This folder has been moved or deleted:\n\n{chat_media_dir}\n\nIf it is on a USB drive, check that the drive is connected.")
                 return
+
+        source_dir = {"local": self.memories_path.get(),
+                      "chatmedia": self.chat_media_path.get()}.get(mode)
+        if source_dir and not self._confirm_disk_space(source_dir, output_dir):
+            return
 
         # Clear log
         self.log_text.delete(1.0, tk.END)
@@ -1369,6 +1395,29 @@ class SnapchatDownloaderGUI:
         self._save_settings()
         self._wizard_refresh()  # lock Back while running
     
+    def _confirm_disk_space(self, source_dir, output_dir):
+        """Warn before a run that probably won't fit. True means go ahead."""
+        shortfalls = export_zip_utils.find_space_shortfalls(source_dir, output_dir)
+        if not shortfalls:
+            return True
+        lines = [f"{drive}  needs about {export_zip_utils.format_size(needed)}, "
+                 f"has {export_zip_utils.format_size(free)} free"
+                 for drive, needed, free in shortfalls]
+        return messagebox.askyesno(
+            "You may run out of space",
+            "There may not be enough free disk space to finish:\n\n"
+            + "\n".join(lines)
+            + "\n\nYou can free up space, or save to another drive in the Options step."
+              "\n\nStart anyway?",
+            icon="warning", default="no")
+
+    def show_unexpected_error(self, error):
+        messagebox.showerror(
+            "Something went wrong",
+            "The app had to stop before it was finished. Your original Snapchat files "
+            "have not been changed.\n\nYou can start again. If it keeps happening, click "
+            f"\"Open log\" to see the details.\n\n({error})")
+
     def stop_download_func(self):
         """Stop the download process."""
         self.stop_download = True
@@ -1419,7 +1468,7 @@ class SnapchatDownloaderGUI:
         """Process ZIP overlay in background thread."""
         try:
             output_path = Path(output_dir)
-            output_path.mkdir(exist_ok=True)
+            output_path.mkdir(parents=True, exist_ok=True)
             
             # Process the ZIP file
             self.log("Processing ZIP file for overlays...")
@@ -2014,7 +2063,7 @@ class SnapchatDownloaderGUI:
         try:
             # Create output directory
             output_path = Path(output_dir)
-            output_path.mkdir(exist_ok=True)
+            output_path.mkdir(parents=True, exist_ok=True)
             
             # Load JSON
             self.log(f"Loading JSON from: {json_file}")
@@ -2207,7 +2256,7 @@ class SnapchatDownloaderGUI:
             
         except Exception as e:
             self.log(f"\n✗ Error: {str(e)}")
-            messagebox.showerror("Error", f"An error occurred:\n{str(e)}")
+            self.show_unexpected_error(str(e))
         
         finally:
             self.download_complete()
@@ -2234,10 +2283,12 @@ class SnapchatDownloaderGUI:
     
     def on_closing(self):
         """Handle application close event."""
+        if self.is_downloading and not messagebox.askyesno(
+                "Still working",
+                "Your files are still being processed. Close the app and stop?",
+                icon="warning", default="no"):
+            return
         self._save_settings()
-
-        # Stop the ffmpeg processes this app started
-        stop_running_tools()
 
         # Stop any ongoing downloads
         if self.is_downloading:
@@ -2246,6 +2297,7 @@ class SnapchatDownloaderGUI:
 
         # Destroy the window
         self.root.destroy()
+        stop_running_tools()
 
     def _detect_tz_offset(self, main_files, memories_dir, json_items):
         """Infer the UTC offset Snapchat used when writing file mtimes."""
@@ -2318,7 +2370,7 @@ class SnapchatDownloaderGUI:
         """Apply JSON metadata to already-downloaded local memory files."""
         try:
             output_path = Path(output_dir)
-            output_path.mkdir(exist_ok=True)
+            output_path.mkdir(parents=True, exist_ok=True)
 
             extract_root = self._maybe_extract_export_zips(memories_root)
             if extract_root is None:
@@ -2746,7 +2798,7 @@ class SnapchatDownloaderGUI:
         except Exception as exc:
             self.log(f"\n✗ Error: {exc}")
             logging.error("process_local_files_thread error", exc_info=True)
-            messagebox.showerror("Error", f"An error occurred:\n{exc}")
+            self.show_unexpected_error(exc)
         finally:
             self.download_complete()
 
@@ -2754,7 +2806,7 @@ class SnapchatDownloaderGUI:
         """Merge captions and fix metadata for a chat_media export folder."""
         try:
             output_path = Path(output_dir)
-            output_path.mkdir(exist_ok=True)
+            output_path.mkdir(parents=True, exist_ok=True)
 
             extract_root = self._maybe_extract_export_zips(chat_media_dir)
             if extract_root is None:
@@ -3251,6 +3303,9 @@ def _copy_file_with_metadata(src, dst, is_video, date_obj, lat, lon, tz_offset, 
 
 def main():
     """Main function to run the GUI."""
+    if len(sys.argv) == 3 and sys.argv[1] == "--self-test":
+        import self_test  # used by installer/build.py to check a finished build
+        sys.exit(self_test.run(sys.argv[2]))
     root = tk.Tk()
     app = SnapchatDownloaderGUI(root)
     root.mainloop()
