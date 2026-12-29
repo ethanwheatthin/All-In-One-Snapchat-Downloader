@@ -222,3 +222,6 @@ gui_settings.json
 # and the look-alikes generated from it (synthetic/) come from personal
 # Snapchat data, so neither is ever committed.
 tests/fixtures/
+
+# FFmpeg downloaded by installer/build.py
+vendor/

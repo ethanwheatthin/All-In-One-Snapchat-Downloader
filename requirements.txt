@@ -4,7 +4,6 @@ pillow
 piexif
 mutagen
 av
-python-vlc
 
 # Timezone support
 timezonefinder>=6.0.0

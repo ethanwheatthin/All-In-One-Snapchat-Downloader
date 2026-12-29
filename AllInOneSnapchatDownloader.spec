@@ -4,9 +4,16 @@ import sys
 from PyInstaller.utils.hooks import collect_data_files
 from PyInstaller.utils.hooks import collect_all
 
+# FFmpeg ships inside the app so users never have to install it.
+sys.path.insert(0, SPECPATH)
+import tool_installer
+_ffmpeg = tool_installer.vendor_ffmpeg(SPECPATH, os.environ.get('TARGET_ARCH'))
+_ext = '.exe' if sys.platform == 'win32' else ''
+
 datas = [('images/venmo_qr.png', 'images')]
-binaries = []
-hiddenimports = ['av', 'mutagen', 'mutagen.mp4', 'piexif', 'PIL', 'PIL.Image', 'timezonefinder', 'pytz', 'tzlocal', 'video_utils', 'snap_utils', 'zip_utils', 'downloader', 'exif_utils', 'chat_media_utils', 'wizard_ui', 'export_zip_utils', 'fs_utils', 'subprocess_env', 'segment_utils']
+datas += [(os.path.join(_ffmpeg, name), 'ffmpeg') for name in ('FFMPEG-LICENSE.txt', 'FFMPEG-README.txt')]
+binaries = [(os.path.join(_ffmpeg, name + _ext), 'ffmpeg') for name in ('ffmpeg', 'ffprobe')]
+hiddenimports = ['av', 'mutagen', 'mutagen.mp4', 'piexif', 'PIL', 'PIL.Image', 'timezonefinder', 'pytz', 'tzlocal', 'video_utils', 'snap_utils', 'zip_utils', 'downloader', 'exif_utils', 'chat_media_utils', 'wizard_ui', 'export_zip_utils', 'fs_utils', 'subprocess_env', 'segment_utils', 'tool_installer']
 datas += collect_data_files('timezonefinder')
 tmp_ret = collect_all('av')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]

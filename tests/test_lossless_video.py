@@ -89,11 +89,6 @@ def test_mp4_output_args():
     assert video_utils.mp4_output_args('a.mov') == ['-movflags', '+faststart']
 
 
-def test_vlc_commands_do_not_transcode_audio():
-    src = open(video_utils.__file__, encoding='utf-8').read()
-    assert 'acodec=mp3' not in src
-
-
 # ---- real files ------------------------------------------------------------
 
 @needs_ffmpeg

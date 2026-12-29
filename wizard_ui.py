@@ -38,31 +38,6 @@ README_URL = "https://github.com/ethanwheatthin/All-In-One-Snapchat-Downloader"
 GUIDE_GET_DATA = README_URL + "#get-your-snapchat-export"
 GUIDE_LOCAL_FILES = README_URL + "#which-method-to-choose"
 GUIDE_CHAT_MEDIA = README_URL + "#chat-media"
-FFMPEG_GUIDE_URL = "https://ffmpeg.org/download.html"
-VLC_DOWNLOAD_URL = "https://www.videolan.org/vlc/"
-
-# One-line install commands per platform. The wizard shows the command for
-# the tool that is missing with a Copy button, so users no longer have to
-# follow an outdated third-party guide. winget ships with Windows 10 19041+
-# and Windows 11; brew is the standard macOS package manager.
-if sys.platform == "win32":
-    _INSTALL_CMDS = {
-        "ffmpeg": "winget install --exact --id Gyan.FFmpeg --accept-package-agreements --accept-source-agreements",
-        "VLC": "winget install --exact --id VideoLAN.VLC --accept-package-agreements --accept-source-agreements",
-    }
-    INSTALL_SHELL_HINT = "PowerShell"
-elif sys.platform == "darwin":
-    _INSTALL_CMDS = {
-        "ffmpeg": "brew install ffmpeg",
-        "VLC": "brew install --cask vlc",
-    }
-    INSTALL_SHELL_HINT = "Terminal"
-else:
-    _INSTALL_CMDS = {
-        "ffmpeg": "sudo apt install -y ffmpeg      # dnf: sudo dnf install ffmpeg  |  pacman: sudo pacman -S ffmpeg",
-        "VLC": "sudo apt install -y vlc            # dnf: sudo dnf install vlc     |  pacman: sudo pacman -S vlc",
-    }
-    INSTALL_SHELL_HINT = "a terminal"
 
 
 def small_button(parent, text, command, bg):
@@ -76,9 +51,6 @@ def small_button(parent, text, command, bg):
                      activebackground=bg, activeforeground="#ffffff", padx=10)
 
 
-def install_command(tool):
-    """One-line install command for 'ffmpeg' or 'VLC' on this platform."""
-    return _INSTALL_CMDS.get(tool)
 VENMO_URL = "https://account.venmo.com/u/ethan-c"
 
 
@@ -419,108 +391,37 @@ class TaskStep(WizardStep):
             "of your export.")
 
         self._highlight(self.app.task_choice.get())
-        self._build_tools_card()
+        self.tools_card = None
         self._refresh_tools()
 
     def on_show(self):
         self._highlight(self.app.task_choice.get())
         self._refresh_tools()
 
-    # --- required tools ---------------------------------------------------
-    def _build_tools_card(self):
-        tools_card = ttk.Frame(self.body, style="Card.TFrame", padding=18)
-        tools_card.pack(fill=tk.X, pady=(14, 0))
-        header = ttk.Frame(tools_card, style="Card.TFrame")
-        header.pack(fill=tk.X, pady=(0, 6))
-        ttk.Label(header, text="Required tools", style="Header.TLabel").pack(side=tk.LEFT)
-        ttk.Button(header, text="Re-check", command=self._refresh_tools,
-                   style="Secondary.TButton").pack(side=tk.RIGHT)
-        ttk.Label(tools_card,
-                  text="ffmpeg and VLC are essential — they handle video conversion to H.264 "
-                       "and merging captions/stickers onto your media. ffmpeg must be available "
-                       f"on your system PATH; VLC just needs to be installed. Copy the command "
-                       f"below, run it in {INSTALL_SHELL_HINT}, then restart this app (or click "
-                       "Re-check) so it is picked up.",
-                  style="Info.TLabel", wraplength=640, justify=tk.LEFT).pack(anchor=tk.W, pady=(0, 10))
-        self.tools_frame = ttk.Frame(tools_card, style="Card.TFrame")
-        self.tools_frame.pack(fill=tk.X)
-
+    # --- FFmpeg (only when running from source; release builds include it) ---
     def _refresh_tools(self):
-        for child in self.tools_frame.winfo_children():
-            child.destroy()
-
-        ffmpeg_ok = video_utils.check_ffmpeg()
-        self._tool_row("ffmpeg", ffmpeg_ok, "found on PATH", "not found on your system PATH",
-                       "ffmpeg install guide", FFMPEG_GUIDE_URL)
-
-        vlc_ok = bool(video_utils.find_vlc_executable() or video_utils.HAS_VLC)
-        self._tool_row("VLC", vlc_ok, "installed", "not installed",
-                       "Download VLC", VLC_DOWNLOAD_URL)
-
-    def _tool_row(self, name, ok, ok_text, missing_text, link_text, url):
-        row = ttk.Frame(self.tools_frame, style="Card.TFrame")
-        row.pack(fill=tk.X, pady=(0, 4))
-        if ok:
-            tk.Label(row, text=f"✓ {name} — {ok_text}", bg=CARD, fg=SUCCESS,
-                     font=("Segoe UI", 9), wraplength=460,
-                     justify=tk.LEFT).pack(side=tk.LEFT)
+        if self.tools_card:
+            self.tools_card.destroy()
+            self.tools_card = None
+        if video_utils.check_ffmpeg():
             return
+        self.tools_card = ttk.Frame(self.body, style="Card.TFrame", padding=18)
+        self.tools_card.pack(fill=tk.X, pady=(14, 0))
+        self.heading(self.tools_card, "One more thing to download")
+        self.info(self.tools_card,
+                  "FFmpeg is a free tool that adds captions to videos and joins split videos. "
+                  "Without it, those videos are saved without their captions.",
+                  pady=(0, 8))
+        ttk.Button(self.tools_card, text="Download it for me (about 60 MB)",
+                   command=self._download_ffmpeg, style="Primary.TButton").pack(anchor=tk.W)
 
-        header = ttk.Frame(row, style="Card.TFrame")
-        header.pack(fill=tk.X)
-        tk.Label(header, text=f"✗ {name} — {missing_text}", bg=CARD, fg=ERROR,
-                 font=("Segoe UI", 9), wraplength=460,
-                 justify=tk.LEFT).pack(side=tk.LEFT)
-        link = tk.Label(header, text=link_text, bg=CARD, fg=PRIMARY,
-                        font=("Segoe UI", 9, "underline"), cursor="hand2")
-        link.pack(side=tk.LEFT, padx=(10, 0))
-        link.bind("<Button-1>", lambda _e, u=url: webbrowser.open(u))
-
-        cmd = install_command(name)
-        if not cmd:
-            return
-        cmd_row = ttk.Frame(row, style="Card.TFrame")
-        cmd_row.pack(fill=tk.X, pady=(3, 0))
-        entry = tk.Entry(cmd_row, font=("Consolas", 9), relief=tk.FLAT,
-                         bg="#f1f4f9", fg=TEXT, readonlybackground="#f1f4f9",
-                         highlightthickness=1, highlightbackground="#d4dbe6")
-        entry.insert(0, cmd)
-        entry.config(state="readonly")
-        entry.pack(side=tk.LEFT, fill=tk.X, expand=True, ipady=3)
-
-        btn = small_button(cmd_row, "Copy", None, PRIMARY)
-        def _copy(_e=None, c=cmd, b=btn):
-            self.tools_frame.clipboard_clear()
-            self.tools_frame.clipboard_append(c)
-            b.config(text="Copied ✓")
-            b.after(1500, lambda: b.config(text="Copy"))
-        btn.config(command=_copy)
-        btn.pack(side=tk.LEFT, padx=(6, 0))
-
-        dl = small_button(cmd_row, "Download for me",
-                          lambda n=name, u=url: self._download_tool(n, u), SUCCESS)
-        dl.pack(side=tk.LEFT, padx=(6, 0))
-
-    # --- managed install ------------------------------------------------
-    def _download_tool(self, name, page_url):
-        if name == "ffmpeg":
-            prompt = ("Download a portable FFmpeg build (~40 MB) from the official "
-                      "static-build host and place it in this app's data folder?\n\n"
-                      "No administrator rights are needed and nothing else on your "
-                      "system is changed.")
-        else:
-            prompt = ("Install VLC using your system package manager "
-                      f"({INSTALL_SHELL_HINT})? This runs the same command shown "
-                      "above. You may be asked to approve the install.")
-        if not messagebox.askyesno(f"Download {name}", prompt):
-            return
-
+    def _download_ffmpeg(self):
         dlg = tk.Toplevel(self)
-        dlg.title(f"Installing {name}")
+        dlg.title("Downloading FFmpeg")
         dlg.transient(self.winfo_toplevel())
         dlg.configure(bg=CARD)
         dlg.geometry("560x320")
-        ttk.Label(dlg, text=f"Installing {name}…", style="Header.TLabel").pack(
+        ttk.Label(dlg, text="Downloading FFmpeg…", style="Header.TLabel").pack(
             anchor=tk.W, padx=16, pady=(14, 6))
         bar = ttk.Progressbar(dlg, mode="indeterminate")
         bar.pack(fill=tk.X, padx=16)
@@ -540,19 +441,9 @@ class TaskStep(WizardStep):
 
         def worker():
             try:
-                if name == "ffmpeg":
-                    ok, result = tool_installer.install_ffmpeg(
-                        log=emit,
-                        progress=lambda done, total: msgs.put(("pct", (done, total))))
-                else:
-                    ok, result = tool_installer.install_vlc(
-                        log=emit,
-                        progress=lambda done, total: msgs.put(("pct", (done, total))))
-                    if not ok and result == "no-package-manager":
-                        emit("No package manager found — opening the download page "
-                             "in your browser instead.")
-                        webbrowser.open(page_url)
-                        ok, result = False, "Opened the official download page."
+                ok, result = tool_installer.install_ffmpeg(
+                    log=emit,
+                    progress=lambda done, total: msgs.put(("pct", (done, total))))
             except Exception as exc:  # pragma: no cover - defensive
                 ok, result = False, f"Unexpected error: {exc}"
             msgs.put(("done", (ok, result)))
@@ -1039,49 +930,6 @@ class OptionsStep(WizardStep):
         # Open by default so the video quality / iCloud choice is visible.
         self._toggle_advanced()
 
-        self._build_tools_row()
-
-    def _build_tools_row(self):
-        tools_card = self.card(pad=12, pady=(0, 0))
-        ffmpeg_ok = video_utils.check_ffmpeg()
-        vlc_ok = bool(video_utils.find_vlc_executable() or video_utils.HAS_VLC)
-
-        row = ttk.Frame(tools_card, style="Card.TFrame")
-        row.pack(fill=tk.X)
-        if ffmpeg_ok and vlc_ok:
-            ttk.Label(row, text="✓ ffmpeg and VLC detected — videos are converted to H.264 when "
-                                "needed and captions can be merged automatically",
-                      style="Info.TLabel", wraplength=640, justify=tk.LEFT).pack(side=tk.LEFT)
-        else:
-            missing = []
-            if not ffmpeg_ok:
-                missing.append(("ffmpeg", FFMPEG_GUIDE_URL))
-            if not vlc_ok:
-                missing.append(("VLC", VLC_DOWNLOAD_URL))
-            names = " and ".join(name for name, _ in missing)
-            ttk.Label(tools_card,
-                      text=f"⚠ {names} not found — caption merging and H.264 conversion "
-                           f"may be unavailable. Copy a command below, run it in "
-                           f"{INSTALL_SHELL_HINT}, then go Back to Task and click Re-check.",
-                      style="Info.TLabel", wraplength=640, justify=tk.LEFT).pack(anchor=tk.W)
-            for name, url in missing:
-                cmd = install_command(name)
-                if not cmd:
-                    continue
-                crow = ttk.Frame(tools_card, style="Card.TFrame")
-                crow.pack(fill=tk.X, pady=(4, 0))
-                ent = tk.Entry(crow, font=("Consolas", 9), relief=tk.FLAT,
-                               bg="#f1f4f9", fg=TEXT, readonlybackground="#f1f4f9",
-                               highlightthickness=1, highlightbackground="#d4dbe6")
-                ent.insert(0, cmd)
-                ent.config(state="readonly")
-                ent.pack(side=tk.LEFT, fill=tk.X, expand=True, ipady=3)
-                b = small_button(crow, "Copy", None, PRIMARY)
-                b.config(command=lambda c=cmd, bb=b: (
-                    tools_card.clipboard_clear(), tools_card.clipboard_append(c),
-                    bb.config(text="Copied ✓"),
-                    bb.after(1500, lambda: bb.config(text="Copy"))))
-                b.pack(side=tk.LEFT, padx=(6, 0))
 
     def _toggle_advanced(self):
         self._adv_open = not self._adv_open

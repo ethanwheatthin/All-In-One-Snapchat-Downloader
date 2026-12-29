@@ -51,13 +51,6 @@ try:
 except ImportError:
     HAS_PYAV = False
 
-# For VLC-based video conversion
-try:
-    import vlc
-    HAS_VLC = True
-except (ImportError, FileNotFoundError, OSError):
-    HAS_VLC = False
-
 def get_app_base_dir():
     """Base directory for default output and the debug log.
 
@@ -117,7 +110,7 @@ import chat_media_utils
 import export_zip_utils
 import segment_utils
 from fs_utils import copy_file, is_macos_metadata
-from subprocess_env import clean_subprocess_env
+from subprocess_env import clean_subprocess_env, run_tool, stop_running_tools
 
 
 def _is_main_media(fname):
@@ -125,9 +118,6 @@ def _is_main_media(fname):
     return "-main" in fname and not is_macos_metadata(fname)
 from wizard_ui import (ScrollableFrame, WizardController,
                        TaskStep, SourceStep, OptionsStep, RunStep)
-
-# Windows-specific subprocess flag to prevent command windows from popping up
-CREATE_NO_WINDOW = 0x08000000 if sys.platform == 'win32' else 0
 
 def parse_date(date_str):
     """Parse date string from JSON format to datetime object. Delegates to snap_utils."""
@@ -149,26 +139,6 @@ def set_image_exif_metadata(file_path, date_obj, latitude, longitude, timezone_o
 def check_ffmpeg():
     """Check if ffmpeg is available on the system. Delegates to video_utils."""
     return video_utils.check_ffmpeg()
-
-def check_vlc():
-    """Check if VLC Python bindings are available. Delegates to video_utils."""
-    return video_utils.check_vlc()
-
-def find_vlc_executable():
-    """Find VLC executable on the system. Delegates to video_utils."""
-    return video_utils.find_vlc_executable()
-
-def convert_with_vlc(input_path, output_path=None):
-    """Convert video using VLC - delegated to video_utils."""
-    return video_utils.convert_with_vlc(input_path, output_path)
-
-def convert_with_vlc_python(input_path, output_path):
-    """Convert video using VLC Python bindings - delegated to video_utils."""
-    return video_utils.convert_with_vlc_python(input_path, output_path)
-
-def convert_with_vlc_subprocess(input_path, output_path):
-    """Convert video using VLC command-line interface via subprocess."""
-    return video_utils.convert_with_vlc_subprocess(input_path, output_path)
 
 def set_video_metadata(file_path, date_obj, latitude, longitude, timezone_offset=None):
     """Set metadata for video files. Delegates to video_utils."""
@@ -283,10 +253,8 @@ def merge_video_overlay(main_video_path, overlay_image_path, output_path):
                 '-of', 'default=noprint_wrappers=1:nokey=1',
                 str(main_video_path)
             ]
-            probe_result = subprocess.run(
-                probe_cmd, capture_output=True, text=True, 
-                timeout=10, creationflags=CREATE_NO_WINDOW, env=clean_subprocess_env()
-            )
+            probe_result = run_tool(
+                probe_cmd, timeout=10)
             video_duration = float(probe_result.stdout.strip())
             logging.info(f"Main video duration: {video_duration} seconds")
         except Exception as probe_error:
@@ -314,7 +282,7 @@ def merge_video_overlay(main_video_path, overlay_image_path, output_path):
         logging.info(f"Overlay image: {overlay_image_path}")
         logging.info(f"Output path: {output_path}")
         
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300, creationflags=CREATE_NO_WINDOW, env=clean_subprocess_env())
+        proc = run_tool(cmd, timeout=300)
         
         if proc.returncode != 0:
             logging.error(f"ffmpeg overlay merge failed with return code {proc.returncode}")
@@ -336,10 +304,8 @@ def merge_video_overlay(main_video_path, overlay_image_path, output_path):
                         '-of', 'default=noprint_wrappers=1:nokey=1',
                         str(output_path)
                     ]
-                    verify_result = subprocess.run(
-                        verify_cmd, capture_output=True, text=True,
-                        timeout=10, creationflags=CREATE_NO_WINDOW, env=clean_subprocess_env()
-                    )
+                    verify_result = run_tool(
+                        verify_cmd, timeout=10)
                     output_duration = float(verify_result.stdout.strip())
                     logging.info(f"Output video duration: {output_duration} seconds")
                     
@@ -1286,24 +1252,6 @@ class SnapchatDownloaderGUI:
         except Exception as e:
             messagebox.showerror("Error", f"Could not open debug.log: {e}")
     
-    def get_conversion_status(self):
-        """Check what conversion tools are available and return status message."""
-        tools = []
-        
-        if HAS_PYAV:
-            tools.append("PyAV")
-        
-        vlc_exe = find_vlc_executable()
-        if vlc_exe or HAS_VLC:
-            tools.append("VLC")
-        
-        if not tools:
-            return ("⚠ No conversion tools found. Videos will be downloaded in original format.\n"
-                    "Install PyAV (pip install av) or VLC (https://www.videolan.org/) for H.264 conversion.")
-        
-        tools_str = " & ".join(tools)
-        return f"✓ Conversion available via {tools_str}. Videos will be converted to H.264 for Windows compatibility."
-    
     def log(self, message, *, refresh=True):
         """Add message to log area.
 
@@ -1836,12 +1784,12 @@ class SnapchatDownloaderGUI:
                                             log_local("    ✓ Set video metadata (mutagen)")
                                             metadata_set = True
                                             if latitude is not None and longitude is not None:
-                                                log_local("    ⚠ Location saved in a format Apple Photos can't read — install ffmpeg for full GPS support")
+                                                log_local("    ⚠ Location saved in a format Apple Photos can't read")
                                     except Exception as metadata_error:
                                         log_local(f"    ⚠ Metadata error: {metadata_error}")
 
                                 if not metadata_set:
-                                    log_local("    ℹ Video metadata not set (install ffmpeg or mutagen)")
+                                    log_local("    ℹ Video metadata not set")
 
                                 set_file_timestamps(str(merged_path), date_obj_local)
                                 log_local("    ✓ Set file timestamps")
@@ -1891,9 +1839,8 @@ class SnapchatDownloaderGUI:
                         log_local("  🔄 Checking video codec...")
 
                         # Check if any conversion tool is available
-                        if not HAS_PYAV and not find_vlc_executable() and not HAS_VLC and not check_ffmpeg():
+                        if not HAS_PYAV and not check_ffmpeg():
                             log_local("  ⚠ No conversion tools available - keeping original format")
-                            log_local("  ℹ Install PyAV (pip install av) or VLC for automatic H.264 conversion")
                             # Still count as success - video was downloaded
                         else:
                             # Pass the custom failed_dir path
@@ -1953,12 +1900,12 @@ class SnapchatDownloaderGUI:
                                     log_local("  ✓ Set video metadata (mutagen)")
                                     metadata_set = True
                                     if latitude is not None and longitude is not None:
-                                        log_local("  ⚠ Location saved in a format Apple Photos can't read — install ffmpeg for full GPS support")
+                                        log_local("  ⚠ Location saved in a format Apple Photos can't read")
                             except Exception as metadata_error:
                                 log_local(f"  ⚠ Metadata error: {metadata_error}")
 
                         if not metadata_set:
-                            log_local("  ℹ Video downloaded (install ffmpeg or mutagen for embedded metadata)")
+                            log_local("  ℹ Video downloaded")
 
                     # ALWAYS set file timestamps as final step for any media type
                     # This ensures the creation/modification date is correct even if other metadata fails
@@ -2030,12 +1977,12 @@ class SnapchatDownloaderGUI:
                                 video_metadata_set = True
                                 metadata_updated = True
                                 if latitude is not None and longitude is not None:
-                                    log_local("  ⚠ Location saved in a format Apple Photos can't read — install ffmpeg for full GPS support")
+                                    log_local("  ⚠ Location saved in a format Apple Photos can't read")
                         except Exception as metadata_error:
                             log_local(f"  ⚠ Metadata error: {metadata_error}")
                     
                     if not video_metadata_set:
-                        log_local("  ℹ Video metadata not updated (install ffmpeg or mutagen)")
+                        log_local("  ℹ Video metadata not updated")
                 
                 # Check and set file timestamps
                 try:
@@ -2285,29 +2232,12 @@ class SnapchatDownloaderGUI:
         self.stop_btn.config(state=tk.DISABLED, text="⏹ Stop")
         self._wizard_refresh()
     
-    def cleanup_ffmpeg_processes(self):
-        """Kill any orphaned ffmpeg processes."""
-        try:
-            if sys.platform == 'win32':
-                # Use taskkill on Windows to terminate ffmpeg processes
-                subprocess.run(['taskkill', '/F', '/IM', 'ffmpeg.exe'], 
-                             capture_output=True, 
-                             creationflags=CREATE_NO_WINDOW, env=clean_subprocess_env())
-                logging.info("Cleaned up any orphaned ffmpeg processes")
-            else:
-                # On Unix-like systems, use pkill
-                subprocess.run(['pkill', '-9', 'ffmpeg'], capture_output=True, env=clean_subprocess_env())
-                logging.info("Cleaned up any orphaned ffmpeg processes")
-        except Exception as e:
-            # Silently fail if no ffmpeg processes exist or cleanup fails
-            logging.debug(f"ffmpeg cleanup: {e}")
-    
     def on_closing(self):
         """Handle application close event."""
         self._save_settings()
 
-        # Clean up any orphaned ffmpeg processes
-        self.cleanup_ffmpeg_processes()
+        # Stop the ffmpeg processes this app started
+        stop_running_tools()
 
         # Stop any ongoing downloads
         if self.is_downloading:
@@ -3264,7 +3194,7 @@ def _apply_file_metadata(path, is_video, date_obj, lat, lon, tz_offset, log_fn):
         # remuxed losslessly; only HEVC/other codecs, or High-profile /
         # full-range H.264 when the user opted into iCloud compatibility
         # (iCloud's web uploader rejects those), are re-encoded (issue #14).
-        if HAS_PYAV or find_vlc_executable() or HAS_VLC or check_ffmpeg():
+        if HAS_PYAV or check_ffmpeg():
             try:
                 failed_dir = str(Path(path).parent / "failed_conversions")
                 ok, result = convert_hevc_to_h264(path, output_path=path, failed_dir_path=failed_dir)
@@ -3294,11 +3224,11 @@ def _apply_file_metadata(path, is_video, date_obj, lat, lon, tz_offset, log_fn):
                     log_fn("    ✓ Video metadata (mutagen)")
                     meta_set = True
                     if lat is not None and lon is not None:
-                        log_fn("    ⚠ Location saved in a format Apple Photos can't read — install ffmpeg for full GPS support")
+                        log_fn("    ⚠ Location saved in a format Apple Photos can't read")
             except Exception as exc:
                 log_fn(f"    ⚠ Metadata error: {exc}")
         if not meta_set:
-            log_fn("    ℹ Video metadata not set (install ffmpeg or mutagen)")
+            log_fn("    ℹ Video metadata not set")
     else:
         if HAS_PIEXIF and ext in (".jpg", ".jpeg"):
             try:
