@@ -8,6 +8,7 @@ from pathlib import Path
 from datetime import datetime
 from fractions import Fraction
 
+from fs_utils import copy_file
 from subprocess_env import clean_subprocess_env
 
 # Windows-specific subprocess flag to prevent command windows from popping up
@@ -370,7 +371,7 @@ def remux_video(input_path, output_path):
                 raise RuntimeError(f"ffmpeg remux failed: {(proc.stderr or '')[-300:]}")
             os.replace(str(temp_output), str(output_path))
         elif input_path.resolve() != output_path.resolve():
-            shutil.copy2(str(input_path), str(output_path))
+            copy_file(str(input_path), str(output_path))
         logging.info(f"Remuxed without re-encoding: {output_path}")
         return True, output_path
     except Exception as e:
@@ -383,7 +384,7 @@ def remux_video(input_path, output_path):
         # Fallback: a plain copy is still lossless.
         try:
             if input_path.resolve() != output_path.resolve():
-                shutil.copy2(str(input_path), str(output_path))
+                copy_file(str(input_path), str(output_path))
             return True, output_path
         except Exception as copy_err:
             return False, str(copy_err)
@@ -679,7 +680,7 @@ def set_video_metadata(file_path, date_obj, latitude, longitude, timezone_offset
             logging.error("Video file does not exist: %s", file_path)
             return False
 
-        shutil.copy2(file_path, backup_path)
+        copy_file(file_path, backup_path)
         try:
             video = MP4(file_path)
             # Format with timezone offset for better app compatibility
@@ -744,7 +745,7 @@ def set_video_metadata(file_path, date_obj, latitude, longitude, timezone_offset
                 _ = MP4(file_path)
             except Exception as e:
                 logging.error("Mutagen failed to re-open saved file, restoring backup: %s", e)
-                shutil.copy2(backup_path, file_path)
+                copy_file(backup_path, file_path)
                 os.remove(backup_path)
                 return False
 
@@ -755,7 +756,7 @@ def set_video_metadata(file_path, date_obj, latitude, longitude, timezone_offset
             logging.exception("Error writing mutagen metadata, restoring backup if any: %s", file_path)
             if os.path.exists(backup_path):
                 try:
-                    shutil.copy2(backup_path, file_path)
+                    copy_file(backup_path, file_path)
                     os.remove(backup_path)
                 except Exception:
                     pass
@@ -1769,7 +1770,7 @@ def convert_hevc_to_h264(input_path, output_path=None, max_attempts=3, failed_di
 
     try:
         if not failed_path.exists():
-            shutil.copy2(input_path, failed_path)
+            copy_file(input_path, failed_path)
             logging.info(f"Copied failed file to: {failed_path}")
     except Exception as copy_error:
         logging.error(f"Failed to copy {input_path} to {failed_path}: {copy_error}")
