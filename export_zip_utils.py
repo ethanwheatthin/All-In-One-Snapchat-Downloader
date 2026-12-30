@@ -21,6 +21,8 @@ app skips the expensive per-member re-scan when those ZIPs are unchanged.
 import json
 import logging
 import os
+import re
+import shutil
 import struct
 import time
 import zipfile
@@ -209,6 +211,107 @@ def format_size(num_bytes):
         if num_bytes < 1024 or unit == "TB":
             return f"{num_bytes:.1f} {unit}" if unit != "B" else f"{num_bytes} B"
         num_bytes /= 1024
+
+
+def _folder_size(folder):
+    total = 0
+    for base, _dirs, files in os.walk(folder):
+        for name in files:
+            try:
+                total += os.path.getsize(os.path.join(base, name))
+            except OSError:
+                pass
+    return total
+
+
+# Finished files are named <date>_<time>_<number>, see the GUI's process_* methods.
+_FINISHED_FILE = re.compile(r"^\d{8}_\d{6}_\d+")
+_YEAR_FOLDER = re.compile(r"^\d{4}$")
+
+
+def _finished_size(output_dir, chat_media=False):
+    """Bytes of finished files from an earlier run in output_dir.
+
+    A new run skips or replaces these, so they need no extra room. Memories are
+    in year folders; chat media is in output_dir itself or one folder below it.
+    Only those places are searched, because output_dir may hold unrelated files.
+    """
+    total = 0
+
+    def add_files(folder):
+        nonlocal total
+        subfolders = []
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            subfolders.append(entry)
+                        elif _FINISHED_FILE.match(entry.name):
+                            total += entry.stat().st_size
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+        return subfolders
+
+    if chat_media:
+        for sub in add_files(output_dir):
+            if not _YEAR_FOLDER.match(sub.name):
+                add_files(sub.path)
+    else:
+        try:
+            years = [name for name in os.listdir(output_dir) if _YEAR_FOLDER.match(name)]
+        except OSError:
+            years = []
+        pending = [os.path.join(output_dir, year) for year in years]
+        while pending:
+            pending += [sub.path for sub in add_files(pending.pop())]
+    return total
+
+
+def _existing_parent(path):
+    """path, or the closest folder above it that already exists."""
+    path = os.path.abspath(path)
+    while not os.path.exists(path) and os.path.dirname(path) != path:
+        path = os.path.dirname(path)
+    return path
+
+
+def find_space_shortfalls(source_dir, output_dir, chat_media=False):
+    """Drives that probably can't hold the results of processing source_dir.
+
+    Returns a list of (drive or folder, bytes needed, bytes free). This is an
+    estimate: extracting takes about as much as the ZIPs themselves (media
+    hardly compresses), and the finished files about as much again, minus what
+    an earlier run already finished. Reads whole folders, so it can take a while.
+    """
+    zips = find_export_zips(source_dir)
+    if zips:
+        media_size = total_zip_size(zips)
+        extract_root = default_extract_root(source_dir)
+        to_extract = 0
+        if not extract_is_up_to_date(extract_root, zips):
+            to_extract = max(0, media_size - _folder_size(extract_root))
+    else:
+        media_size = _folder_size(source_dir)
+        to_extract = 0
+
+    to_write = max(0, media_size - _finished_size(output_dir, chat_media))
+
+    drives = {}
+    for folder, size in ((source_dir, to_extract), (output_dir, to_write)):
+        try:
+            existing = _existing_parent(folder)
+            device = os.stat(existing).st_dev
+            free = shutil.disk_usage(existing).free
+        except OSError as exc:
+            logging.warning(f"Could not check free space for {folder}: {exc}")
+            continue
+        label = os.path.splitdrive(existing)[0] or existing
+        label, needed, _ = drives.get(device, (label, 0, free))
+        drives[device] = (label, needed + size, free)
+    return [d for d in drives.values() if d[1] > d[2]]
 
 
 def _safe_target(dest_root_abs, member_name):

@@ -1,28 +1,21 @@
-"""Tests for tool_installer — portable FFmpeg download + VLC via package manager.
+"""Tests for tool_installer: which FFmpeg is used, and the pinned download.
 
-No network: requests.get and subprocess are monkeypatched.
+No network: requests.get is monkeypatched.
 """
 
+import gzip
 import hashlib
-import io
 import os
 import sys
-import zipfile
 
 import pytest
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import tool_installer as ti
 
 
-# --------------------------------------------------------------------------
-# fake HTTP layer
-# --------------------------------------------------------------------------
 class _FakeResponse:
-    def __init__(self, body=b"", text=""):
+    def __init__(self, body):
         self._body = body
-        self.text = text
         self.headers = {"Content-Length": str(len(body))}
 
     def raise_for_status(self):
@@ -39,173 +32,100 @@ class _FakeResponse:
         return False
 
 
-def _fake_ffmpeg_zip():
-    buf = io.BytesIO()
-    exe = "ffmpeg.exe" if sys.platform == "win32" else "ffmpeg"
-    probe = "ffprobe.exe" if sys.platform == "win32" else "ffprobe"
-    with zipfile.ZipFile(buf, "w") as z:
-        z.writestr(f"ffmpeg-7.0-essentials_build/bin/{exe}", b"MZ-fake-ffmpeg")
-        z.writestr(f"ffmpeg-7.0-essentials_build/bin/{probe}", b"MZ-fake-ffprobe")
-        z.writestr("ffmpeg-7.0-essentials_build/README.txt", b"docs")
-    return buf.getvalue()
+KEY = "win32-x64" if sys.platform == "win32" else "linux-x64"
 
 
 @pytest.fixture
 def app_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(ti, "app_data_dir", lambda: str(tmp_path / "appdata"))
-    # force the zip source regardless of host platform
-    monkeypatch.setattr(ti, "_platform_key", lambda: sys.platform if sys.platform == "win32" else "linux")
+    monkeypatch.setattr(ti, "ffmpeg_platform_key", lambda arch=None: KEY)
+    monkeypatch.setenv("PATH", "elsewhere")
     return tmp_path
 
 
-# --------------------------------------------------------------------------
-# paths
-# --------------------------------------------------------------------------
-def test_ffmpeg_bin_dir_under_app_data(app_dir):
-    assert ti.ffmpeg_bin_dir() == os.path.join(str(app_dir / "appdata"), "bin")
+@pytest.fixture
+def downloads(monkeypatch):
+    """Serve fake files whose checksums match the pinned ones."""
+    urls, pins = [], {}
+    for name in ("ffmpeg", "ffprobe", "LICENSE", "README"):
+        pins[name] = hashlib.sha256(_body(name)).hexdigest()
+    monkeypatch.setitem(ti.FFMPEG_SHA256, KEY, pins)
+
+    def fake_get(url, **kwargs):
+        urls.append(url)
+        name = next(n for n in ("ffprobe", "LICENSE", "README", "ffmpeg")
+                    if n in url.rsplit("/", 1)[1])
+        return _FakeResponse(_body(name))
+
+    monkeypatch.setattr(ti.requests, "get", fake_get)
+    return urls
 
 
-def test_installed_and_ensure_on_path_roundtrip(app_dir, monkeypatch):
-    assert ti.installed_ffmpeg_dir() is None
-    d = ti.ffmpeg_bin_dir()
-    os.makedirs(d)
-    for n in ("ffmpeg", "ffprobe"):
-        open(os.path.join(d, ti._exe(n)), "w").close()
-    assert ti.installed_ffmpeg_dir() == d
-    monkeypatch.setenv("PATH", "")
+def _body(name):
+    return gzip.compress(b"fake " + name.encode(), mtime=0)
+
+
+def _make_pair(folder):
+    os.makedirs(folder)
+    for name in ("ffmpeg", "ffprobe"):
+        open(os.path.join(folder, ti._exe(name)), "w").close()
+
+
+def test_downloaded_ffmpeg_is_put_first_on_path(app_dir):
+    assert ti.ensure_on_path() is False
+    _make_pair(ti.ffmpeg_bin_dir())
     assert ti.ensure_on_path() is True
-    assert d in os.environ["PATH"].split(os.pathsep)
+    assert ti.ensure_on_path() is True  # repeating it adds nothing
+    assert os.environ["PATH"].split(os.pathsep) == [ti.ffmpeg_bin_dir(), "elsewhere"]
 
 
-# --------------------------------------------------------------------------
-# checksum
-# --------------------------------------------------------------------------
-def test_verify_sha256_match(tmp_path, monkeypatch):
-    f = tmp_path / "a.bin"
-    f.write_bytes(b"hello")
-    digest = hashlib.sha256(b"hello").hexdigest()
-    monkeypatch.setattr(ti.requests, "get", lambda *a, **k: _FakeResponse(text=digest + "  a.bin"))
-    assert ti._verify_sha256(str(f), "http://x/a.sha256") is True
+def test_bundled_ffmpeg_wins_over_downloaded_and_system(app_dir, monkeypatch):
+    bundled = str(app_dir / "app" / "ffmpeg")
+    _make_pair(bundled)
+    _make_pair(ti.ffmpeg_bin_dir())
+    monkeypatch.setattr(sys, "_MEIPASS", str(app_dir / "app"), raising=False)
+    monkeypatch.setenv("PATH", os.pathsep.join(["elsewhere", bundled]))
+    ti.ensure_on_path()
+    assert os.environ["PATH"].split(os.pathsep) == [bundled, "elsewhere"]
 
 
-def test_verify_sha256_mismatch(tmp_path, monkeypatch):
-    f = tmp_path / "a.bin"
-    f.write_bytes(b"hello")
-    monkeypatch.setattr(ti.requests, "get", lambda *a, **k: _FakeResponse(text="0" * 64))
-    assert ti._verify_sha256(str(f), "http://x/a.sha256") is False
-
-
-def test_verify_sha256_missing_url_is_ok(tmp_path):
-    f = tmp_path / "a.bin"
-    f.write_bytes(b"hi")
-    assert ti._verify_sha256(str(f), None) is True
-
-
-# --------------------------------------------------------------------------
-# install_ffmpeg
-# --------------------------------------------------------------------------
-def test_install_ffmpeg_success(app_dir, monkeypatch):
-    body = _fake_ffmpeg_zip()
-    digest = hashlib.sha256(body).hexdigest()
-
-    def fake_get(url, *a, **k):
-        if url.endswith(".sha256"):
-            return _FakeResponse(text=digest)
-        return _FakeResponse(body=body)
-
-    monkeypatch.setattr(ti.requests, "get", fake_get)
-    monkeypatch.setenv("PATH", "")
-
-    ok, msg = ti.install_ffmpeg()
-    assert ok, msg
-    d = ti.ffmpeg_bin_dir()
-    assert os.path.isfile(os.path.join(d, ti._exe("ffmpeg")))
-    assert os.path.isfile(os.path.join(d, ti._exe("ffprobe")))
+def test_install_downloads_programs_and_licence(app_dir, downloads):
+    ok, message = ti.install_ffmpeg()
+    assert ok, message
+    folder = ti.ffmpeg_bin_dir()
+    assert sorted(os.listdir(folder)) == sorted(
+        [ti._exe("ffmpeg"), ti._exe("ffprobe"), "FFMPEG-LICENSE.txt", "FFMPEG-README.txt"])
+    with open(os.path.join(folder, ti._exe("ffmpeg")), "rb") as fh:
+        assert fh.read() == b"fake ffmpeg"
     if sys.platform != "win32":
-        assert os.access(os.path.join(d, "ffmpeg"), os.X_OK)
-    assert d in os.environ["PATH"].split(os.pathsep)
+        assert os.access(os.path.join(folder, "ffmpeg"), os.X_OK)
+    assert os.environ["PATH"].split(os.pathsep)[0] == folder
 
 
-def test_install_ffmpeg_checksum_mismatch_installs_nothing(app_dir, monkeypatch):
-    body = _fake_ffmpeg_zip()
-
-    def fake_get(url, *a, **k):
-        if url.endswith(".sha256"):
-            return _FakeResponse(text="0" * 64)
-        return _FakeResponse(body=body)
-
-    monkeypatch.setattr(ti.requests, "get", fake_get)
-    ok, msg = ti.install_ffmpeg()
+def test_checksum_mismatch_installs_nothing(app_dir, downloads, monkeypatch):
+    monkeypatch.setitem(ti.FFMPEG_SHA256[KEY], "ffprobe", "0" * 64)
+    ok, message = ti.install_ffmpeg()
     assert not ok
-    assert "checksum" in msg.lower()
+    assert "checksum" in message
     assert ti.installed_ffmpeg_dir() is None
 
 
-# --------------------------------------------------------------------------
-# install_vlc
-# --------------------------------------------------------------------------
-class _FakeProc:
-    def __init__(self, lines, code=0):
-        self.stdout = iter(lines)
-        self.returncode = code
-
-    def wait(self):
-        pass
+def test_vendored_build_is_downloaded_once(tmp_path, app_dir, downloads):
+    first = ti.vendor_ffmpeg(tmp_path)
+    count = len(downloads)
+    assert count == 4
+    assert ti.vendor_ffmpeg(tmp_path) == first
+    assert len(downloads) == count
 
 
-def test_install_vlc_streams_and_succeeds(monkeypatch):
-    monkeypatch.setattr(ti.shutil, "which", lambda name: "/usr/bin/" + name)
-    monkeypatch.setattr(ti, "_vlc_pkg_command", lambda: ["brew", "install", "--cask", "vlc"])
-    monkeypatch.setattr(ti.subprocess, "Popen",
-                        lambda *a, **k: _FakeProc(["Downloading...\n", "Installing...\n"], code=0))
-    seen = []
-    ok, msg = ti.install_vlc(log=seen.append)
-    assert ok
-    assert any("Installing" in s for s in seen)
-
-
-def test_install_vlc_no_package_manager(monkeypatch):
-    monkeypatch.setattr(ti, "_vlc_pkg_command", lambda: None)
-    ok, msg = ti.install_vlc()
-    assert not ok
-    assert msg == "no-package-manager"
-
-
-def test_install_vlc_nonzero_exit(monkeypatch):
-    monkeypatch.setattr(ti, "_vlc_pkg_command", lambda: ["winget", "install", "x"])
-    monkeypatch.setattr(ti.subprocess, "Popen",
-                        lambda *a, **k: _FakeProc(["boom\n"], code=1))
-    ok, msg = ti.install_vlc()
-    assert not ok
-    assert "code 1" in msg
-
-
-def test_install_ffmpeg_darwin_gz(tmp_path, monkeypatch):
-    import gzip
-    monkeypatch.setattr(ti.sys, "platform", "darwin")
-    monkeypatch.setattr(ti, "app_data_dir", lambda: str(tmp_path))
-    seen = []
-
-    def fake_get(url, *a, **k):
-        seen.append(url)
-        return _FakeResponse(gzip.compress(b"bin:" + url.encode()))
-
-    monkeypatch.setattr(ti.requests, "get", fake_get)
-    ok, msg = ti.install_ffmpeg()
-    assert ok, msg
-    assert all("evermeet" not in u for u in seen)
-    assert (tmp_path / "bin" / "ffmpeg").read_bytes().startswith(b"bin:")
-    assert (tmp_path / "bin" / "ffprobe").exists()
-
-
-def test_find_brew_probes_homebrew_dirs(monkeypatch):
-    monkeypatch.setattr(ti.shutil, "which", lambda n: None)
-    monkeypatch.setattr(ti.os.path, "isfile", lambda p: p == "/opt/homebrew/bin/brew")
-    assert ti._find_brew() == "/opt/homebrew/bin/brew"
-
-
-def test_install_vlc_mac_falls_back_to_page_without_brew(monkeypatch):
-    monkeypatch.setattr(ti.sys, "platform", "darwin")
-    monkeypatch.setattr(ti, "install_vlc_macos", lambda log=None, progress=None: (False, "boom"))
-    monkeypatch.setattr(ti, "_find_brew", lambda: None)
-    assert ti.install_vlc() == (False, "boom")
+@pytest.mark.parametrize("platform,arch,key", [
+    ("win32", "AMD64", "win32-x64"),
+    ("win32", "ARM64", "win32-x64"),
+    ("darwin", "arm64", "darwin-arm64"),
+    ("darwin", "x86_64", "darwin-x64"),
+    ("linux", "x86_64", "linux-x64"),
+    ("linux", "aarch64", None),
+])
+def test_platform_key(monkeypatch, platform, arch, key):
+    monkeypatch.setattr(ti.sys, "platform", platform)
+    assert ti.ffmpeg_platform_key(arch) == key

@@ -1,106 +1,109 @@
 import json
 import os
-import requests
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-import platform
 import subprocess
-import shutil
 import threading
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
-import time
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 import logging
-import zipfile
-import tempfile
+from logging.handlers import RotatingFileHandler
 import re
 import webbrowser
 import sys
 
-# For PIL and piexif: detect availability separately
-HAS_PIEXIF = False
-HAS_PIL = False
-try:
-    # Try to import PIL.Image independently so we can use it even if piexif is missing
-    from PIL import Image as PILImage
-    HAS_PIL = True
-except Exception:
-    HAS_PIL = False
+import tool_installer
 
-try:
-    # piexif is optional and required only for writing EXIF
-    from PIL import Image
-    from PIL.ExifTags import TAGS, GPSTAGS
-    import piexif
-    HAS_PIEXIF = True
-except Exception:
-    HAS_PIEXIF = False
+def default_output_dir():
+    """Where finished files go unless the user picks another folder.
 
-# For setting video metadata without ffmpeg
-try:
-    from mutagen.mp4 import MP4
-    HAS_MUTAGEN = True
-except ImportError:
-    HAS_MUTAGEN = False
-
-# For video conversion (HEVC to H.264)
-try:
-    import av
-    HAS_PYAV = True
-except ImportError:
-    HAS_PYAV = False
-
-# For VLC-based video conversion
-try:
-    import vlc
-    HAS_VLC = True
-except (ImportError, FileNotFoundError, OSError):
-    HAS_VLC = False
-
-def get_app_base_dir():
-    """Base directory for default output and the debug log.
-
-    Launched from a terminal, the current working directory is used so files
-    land where the user ran the app. A double-clicked macOS .app (and some
-    Linux launchers) starts with cwd at '/' or another unwritable location,
-    so fall back to the user's home directory in that case.
+    The Pictures folder, except when it's synced to the cloud (OneDrive often
+    takes it over on Windows): a whole library could fill the user's cloud
+    storage, and the app promises that nothing gets uploaded.
     """
-    try:
-        cwd = Path.cwd()
-    except OSError:
-        return Path.home()
-    if cwd != Path(cwd.anchor) and _dir_is_writable(cwd):
-        return cwd
-    return Path.home()
+    pictures = Path.home() / "Pictures"
+    base = Path.home()
+    if pictures.is_dir() and not _pictures_moved_by_windows(pictures):
+        base = pictures
+    return str(base / "Snapchat Memories")
 
 
-def _dir_is_writable(path):
-    """Really try to create a file: os.access(W_OK) is unreliable on Windows
-    (e.g. it reports C:\\Program Files\\... as writable for ACL-protected dirs)."""
-    probe = Path(path) / f".write_test_{os.getpid()}"
+def _pictures_moved_by_windows(pictures):
+    """True when Windows' Pictures folder isn't the local one, e.g. OneDrive."""
+    if sys.platform != "win32":
+        return False
+    import winreg
     try:
-        with open(probe, "w"):
-            pass
-        probe.unlink()
-        return True
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as key:
+            current = winreg.ExpandEnvironmentStrings(winreg.QueryValueEx(key, "My Pictures")[0])
     except OSError:
         return False
+    return os.path.normcase(os.path.normpath(current)) != os.path.normcase(str(pictures))
 
 
-APP_BASE_DIR = get_app_base_dir()
+# The log and settings live in the per-user app data folder, so they are in the
+# same place however the app is started.
+APP_BASE_DIR = Path(tool_installer.app_data_dir())
+try:
+    APP_BASE_DIR.mkdir(parents=True, exist_ok=True)
+except OSError:
+    APP_BASE_DIR = Path.home()
 LOG_FILE = str(APP_BASE_DIR / "debug.log")
-DEFAULT_OUTPUT_DIR = str(APP_BASE_DIR / "downloads")
+DEFAULT_OUTPUT_DIR = default_output_dir()
 SETTINGS_FILE = str(APP_BASE_DIR / "gui_settings.json")
+
+
+def read_settings():
+    """The saved settings, or {} on a first run.
+
+    Up to v10.0.25 the file was kept in the folder the app was started from, or
+    the home folder. Without a current file, use the newest one found there.
+    """
+    try:
+        with open(SETTINGS_FILE, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else {}
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError):
+        return {}
+
+    folders = [Path.home()]
+    try:
+        folders.append(Path.cwd())
+    except OSError:
+        pass
+    if sys.platform == "win32":
+        # Where people usually kept the old single-file .exe. Not on macOS,
+        # where looking in these folders makes the system ask for permission.
+        folders += [Path.home() / "Downloads", Path.home() / "Desktop"]
+    found = []
+    for folder in folders:
+        path = folder / "gui_settings.json"
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and "overlay_mode" in data:
+                found.append((path.stat().st_mtime, data))
+        except (OSError, ValueError):
+            pass
+    return max(found, key=lambda item: item[0])[1] if found else {}
+
+
+def _log_file_handler(path):
+    # Capped, because the log is kept between runs: 20 MB plus one older file.
+    return RotatingFileHandler(path, maxBytes=20_000_000, backupCount=1, encoding="utf-8")
+
 
 # Configure logging (never let an unwritable log location stop the app)
 _log_handlers = [logging.StreamHandler()]  # Log to console
 try:
-    _log_handlers.insert(0, logging.FileHandler(LOG_FILE))  # Log to a file
+    _log_handlers.insert(0, _log_file_handler(LOG_FILE))  # Log to a file
 except OSError:
     LOG_FILE = str(Path.home() / "debug.log")
     try:
-        _log_handlers.insert(0, logging.FileHandler(LOG_FILE))
+        _log_handlers.insert(0, _log_file_handler(LOG_FILE))
     except OSError:
         pass
 logging.basicConfig(
@@ -109,25 +112,22 @@ logging.basicConfig(
     handlers=_log_handlers
 )
 
-# ==================== Core Functions (from original script) ====================
-
-# --- Delegated to refactored utility module ---
 import snap_utils, exif_utils, video_utils, zip_utils, downloader
 import chat_media_utils
 import export_zip_utils
 import segment_utils
 from fs_utils import copy_file, is_macos_metadata
-from subprocess_env import clean_subprocess_env
+from exif_utils import HAS_PIEXIF
+from subprocess_env import clean_subprocess_env, stop_running_tools
+from video_utils import HAS_MUTAGEN, HAS_PYAV
+from wizard_ui import (resource_path, WizardController,
+                       TaskStep, SourceStep, OptionsStep, RunStep)
 
 
 def _is_main_media(fname):
     """A processable original (-main) media file, not a macOS sidecar."""
     return "-main" in fname and not is_macos_metadata(fname)
-from wizard_ui import (ScrollableFrame, WizardController,
-                       TaskStep, SourceStep, OptionsStep, RunStep)
 
-# Windows-specific subprocess flag to prevent command windows from popping up
-CREATE_NO_WINDOW = 0x08000000 if sys.platform == 'win32' else 0
 
 def parse_date(date_str):
     """Parse date string from JSON format to datetime object. Delegates to snap_utils."""
@@ -137,10 +137,6 @@ def parse_location(location_str):
     """Parse location string to get latitude and longitude. Delegates to snap_utils."""
     return snap_utils.parse_location(location_str)
 
-def decimal_to_dms(decimal):
-    """Convert decimal degrees to degrees, minutes, seconds format for EXIF. Delegates to snap_utils."""
-    return snap_utils.decimal_to_dms(decimal)
-
 
 def set_image_exif_metadata(file_path, date_obj, latitude, longitude, timezone_offset=None):
     """Set EXIF metadata for image files. Delegates to exif_utils."""
@@ -149,26 +145,6 @@ def set_image_exif_metadata(file_path, date_obj, latitude, longitude, timezone_o
 def check_ffmpeg():
     """Check if ffmpeg is available on the system. Delegates to video_utils."""
     return video_utils.check_ffmpeg()
-
-def check_vlc():
-    """Check if VLC Python bindings are available. Delegates to video_utils."""
-    return video_utils.check_vlc()
-
-def find_vlc_executable():
-    """Find VLC executable on the system. Delegates to video_utils."""
-    return video_utils.find_vlc_executable()
-
-def convert_with_vlc(input_path, output_path=None):
-    """Convert video using VLC - delegated to video_utils."""
-    return video_utils.convert_with_vlc(input_path, output_path)
-
-def convert_with_vlc_python(input_path, output_path):
-    """Convert video using VLC Python bindings - delegated to video_utils."""
-    return video_utils.convert_with_vlc_python(input_path, output_path)
-
-def convert_with_vlc_subprocess(input_path, output_path):
-    """Convert video using VLC command-line interface via subprocess."""
-    return video_utils.convert_with_vlc_subprocess(input_path, output_path)
 
 def set_video_metadata(file_path, date_obj, latitude, longitude, timezone_offset=None):
     """Set metadata for video files. Delegates to video_utils."""
@@ -187,590 +163,10 @@ def set_file_timestamps(file_path, date_obj):
     return snap_utils.set_file_timestamps(file_path, date_obj)
 
 
-def enforce_portrait_video(file_path, timeout=300):
-    """Ensure the video is portrait (height >= width). Delegates to video_utils."""
-    return video_utils.enforce_portrait_video(file_path, timeout)
-
 def convert_hevc_to_h264(input_path, output_path=None, max_attempts=3, failed_dir_path="downloads/failed_conversions"):
     """Convert any video to H.264 for better compatibility. Delegates to video_utils."""
     return video_utils.convert_hevc_to_h264(input_path, output_path, max_attempts, failed_dir_path)
 
-def extract_media_from_zip(zip_path, output_path):
-    """Extract media file from ZIP archive. Delegates to zip_utils."""
-    return zip_utils.extract_media_from_zip(zip_path, output_path)
-
-def merge_images(main_img_path, overlay_img_path, output_path):
-    """Merge overlay image on top of main image and save to output_path. Delegates to zip_utils."""
-    return zip_utils.merge_images(main_img_path, overlay_img_path, output_path)
-
-def merge_video_overlay(main_video_path, overlay_image_path, output_path):
-    """Overlay an image on top of a video using ffmpeg. Delegates to zip_utils."""
-    return zip_utils.merge_video_overlay(main_video_path, overlay_image_path, output_path)
-
-def process_zip_overlay(zip_path, output_dir, date_obj=None):
-    """Process ZIP overlay files. Delegates to zip_utils."""
-    return zip_utils.process_zip_overlay(zip_path, output_dir, date_obj)
-
-def download_media(url, output_path, max_retries=3, progress_callback=None, date_obj=None, merge_overlay=True):
-    """Download media with retry mechanism. Delegates to downloader."""
-    return downloader.download_media(url, output_path, max_retries, progress_callback, date_obj, merge_overlay)
-
-def validate_downloaded_file(file_path):
-    """Validate downloaded file. Delegates to snap_utils."""
-    return snap_utils.validate_downloaded_file(file_path)
-
-def get_file_extension(media_type):
-    """Get file extension for media type. Delegates to snap_utils."""
-    return snap_utils.get_file_extension(media_type)
-
-
-# ==================== GUI Application ====================
-    """Merge overlay image on top of main image and save to output_path.
-
-    - Resizes overlay to match main if sizes differ.
-    - Preserves alpha channel if present by converting to RGBA.
-    """
-    if not HAS_PIL:
-        logging.error("Pillow is not installed; cannot merge images")
-        return False, "Pillow not installed"
-
-    try:
-        main = PILImage.open(main_img_path).convert('RGBA')
-        overlay = PILImage.open(overlay_img_path).convert('RGBA')
-
-        if overlay.size != main.size:
-            overlay = overlay.resize(main.size, PILImage.LANCZOS)
-
-        merged = PILImage.alpha_composite(main, overlay)
-
-        # Determine output format from output_path extension
-        ext = Path(output_path).suffix.lower()
-        if ext in ['.jpg', '.jpeg']:
-            # JPEG doesn't support alpha; flatten against white background
-            bg = PILImage.new('RGB', merged.size, (255, 255, 255))
-            bg.paste(merged, mask=merged.split()[3])
-            bg.save(output_path, quality=95)
-        else:
-            # PNG or other formats supporting alpha
-            merged.save(output_path)
-
-        return True, output_path
-
-    except Exception as e:
-        logging.error(f"Error merging images: {e}", exc_info=True)
-        return False, str(e)
-
-
-def merge_video_overlay(main_video_path, overlay_image_path, output_path):
-    """Overlay an image (caption) on top of a video using ffmpeg.
-    
-    CRITICAL FIX: Uses loop filter to repeat the overlay image for the entire video duration.
-    Without this, ffmpeg takes the duration of the shortest input (1 second for a static image),
-    resulting in a 1-second output video.
-
-    Returns (True, output_path) on success or (False, error_message).
-    """
-    try:
-        if not check_ffmpeg():
-            logging.warning("ffmpeg not found; cannot merge video overlay")
-            return False, "ffmpeg not found"
-
-        # First, get the duration of the main video to know how long to loop the overlay
-        try:
-            probe_cmd = [
-                'ffprobe', '-v', 'error',
-                '-show_entries', 'format=duration',
-                '-of', 'default=noprint_wrappers=1:nokey=1',
-                str(main_video_path)
-            ]
-            probe_result = subprocess.run(
-                probe_cmd, capture_output=True, text=True, 
-                timeout=10, creationflags=CREATE_NO_WINDOW, env=clean_subprocess_env()
-            )
-            video_duration = float(probe_result.stdout.strip())
-            logging.info(f"Main video duration: {video_duration} seconds")
-        except Exception as probe_error:
-            logging.warning(f"Could not determine video duration, using default loop: {probe_error}")
-            video_duration = None
-
-        # Build ffmpeg command with proper overlay looping
-        # Using loop filter ensures the overlay image repeats for entire video duration
-        # shortest=0 ensures output duration matches the main video, not the overlay
-        cmd = [
-            'ffmpeg', '-y',
-            '-stream_loop', '-1',  # Loop the overlay image indefinitely
-            '-i', str(overlay_image_path),
-            '-i', str(main_video_path),
-            '-filter_complex', '[0:v]loop=loop=-1:size=1:start=0[overlay];[1:v][overlay]overlay=0:0:shortest=1[outv]',
-            '-map', '[outv]',
-            '-map', '1:a?',  # Copy audio from main video if it exists
-            '-c:a', 'copy',
-            '-c:v', 'libx264', '-crf', '18', '-preset', 'veryfast',
-            str(output_path)
-        ]
-
-        logging.info(f"Running ffmpeg to merge video overlay: {' '.join(cmd)}")
-        logging.info(f"Input video: {main_video_path}")
-        logging.info(f"Overlay image: {overlay_image_path}")
-        logging.info(f"Output path: {output_path}")
-        
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300, creationflags=CREATE_NO_WINDOW, env=clean_subprocess_env())
-        
-        if proc.returncode != 0:
-            logging.error(f"ffmpeg overlay merge failed with return code {proc.returncode}")
-            logging.error(f"ffmpeg stderr: {proc.stderr}")
-            logging.error(f"ffmpeg stdout: {proc.stdout}")
-            return False, proc.stderr
-
-        # Verify output exists and has reasonable size
-        if os.path.exists(output_path):
-            output_size = os.path.getsize(output_path)
-            logging.info(f"Merged video created: {output_path} ({output_size} bytes)")
-            
-            if output_size > 1000:
-                # Additional verification: check duration of output video
-                try:
-                    verify_cmd = [
-                        'ffprobe', '-v', 'error',
-                        '-show_entries', 'format=duration',
-                        '-of', 'default=noprint_wrappers=1:nokey=1',
-                        str(output_path)
-                    ]
-                    verify_result = subprocess.run(
-                        verify_cmd, capture_output=True, text=True,
-                        timeout=10, creationflags=CREATE_NO_WINDOW, env=clean_subprocess_env()
-                    )
-                    output_duration = float(verify_result.stdout.strip())
-                    logging.info(f"Output video duration: {output_duration} seconds")
-                    
-                    if video_duration and output_duration < (video_duration * 0.9):
-                        logging.warning(
-                            f"Output duration ({output_duration}s) is significantly shorter "
-                            f"than input ({video_duration}s) - possible merge issue"
-                        )
-                except Exception as verify_error:
-                    logging.debug(f"Could not verify output duration: {verify_error}")
-                
-                return True, str(output_path)
-            else:
-                logging.error(f"Output file too small: {output_size} bytes")
-                return False, f"ffmpeg produced file that is too small ({output_size} bytes)"
-        else:
-            logging.error("ffmpeg did not produce output file")
-            return False, "ffmpeg did not produce output file"
-            
-    except subprocess.TimeoutExpired:
-        logging.error("ffmpeg overlay merge timed out after 300 seconds")
-        return False, "ffmpeg timeout"
-    except Exception as e:
-        logging.error(f"Error merging video overlay: {e}", exc_info=True)
-        return False, str(e)
-
-
-def process_zip_overlay(zip_path, output_dir, date_obj=None):
-    """Extract ZIP to a temp directory, find -main/-overlay pairs, merge them, and save -merged files to output_dir.
-
-    Args:
-        zip_path: Path to the ZIP file
-        output_dir: Directory to save merged files
-        date_obj: Optional datetime object from memories_history.json for accurate filenames
-
-    Returns a list of merged file paths.
-    """
-    merged_files = []
-    temp_dir = None
-    try:
-        logging.info(f"Processing ZIP for overlays: {zip_path}")
-        temp_dir = Path(tempfile.mkdtemp(prefix="zip_extract_"))
-
-        with zipfile.ZipFile(zip_path, 'r') as z:
-            # Inspect zip member names (this looks deep into nested folders)
-            namelist = [n for n in z.namelist()
-                        if not n.endswith('/') and not is_macos_metadata(n)]
-            for member in namelist:
-                z.extract(member, temp_dir)
-
-            # Build map by base name from zip members (ignore differing extensions)
-            pattern_main = re.compile(r'(?P<base>.+)-main(?P<ext>\.[^.]+)$', re.IGNORECASE)
-            pattern_overlay = re.compile(r'(?P<base>.+)-overlay(?P<ext>\.[^.]+)$', re.IGNORECASE)
-
-            # Map basenames to lists of files: {base: {"main": path, "overlay": path}}
-            pairs = {}
-            for member_name in namelist:
-                m_main = pattern_main.search(member_name)
-                m_overlay = pattern_overlay.search(member_name)
-
-                if m_main:
-                    base = m_main.group('base')
-                    if base not in pairs:
-                        pairs[base] = {}
-                    pairs[base]['main'] = member_name
-                elif m_overlay:
-                    base = m_overlay.group('base')
-                    if base not in pairs:
-                        pairs[base] = {}
-                    pairs[base]['overlay'] = member_name
-
-        # Now merge pairs
-        for base, files in pairs.items():
-            main_file = files.get('main')
-            overlay_file = files.get('overlay')
-
-            # Only merge if we have both
-            if not main_file or not overlay_file:
-                continue
-
-            main_path = temp_dir / main_file
-            overlay_path = temp_dir / overlay_file
-
-            # Determine type and merge
-            # For images: use merge_images
-            # For videos: use merge_video_overlay
-            ext = Path(main_file).suffix.lower()
-            is_video = ext in ['.mp4', '.mov', '.m4v', '.avi', '.mkv']
-
-            # Build output name: replace -main with -merged
-            output_name = Path(main_file).name.replace('-main', '-merged')
-            output_path = Path(output_dir) / output_name
-
-            if is_video:
-                success, result = merge_video_overlay(str(main_path), str(overlay_path), str(output_path))
-                if success:
-                    # Rename merged file to standard date/time format and remove originals
-                    try:
-                        # Use date from memories_history.json if available, otherwise use file modification time
-                        if date_obj:
-                            ts = date_obj
-                        else:
-                            try:
-                                ts = datetime.fromtimestamp(main_path.stat().st_mtime)
-                            except Exception:
-                                ts = datetime.now()
-                        date_name = ts.strftime("%Y%m%d_%H%M%S")
-                        new_name = f"{date_name}{output_path.suffix}"
-                        new_path = Path(output_dir) / new_name
-
-                        # Ensure uniqueness
-                        count = 1
-                        while new_path.exists():
-                            new_path = Path(output_dir) / f"{date_name}_{count}{output_path.suffix}"
-                            count += 1
-
-                        os.rename(output_path, new_path)
-                        merged_files.append(str(new_path))
-                        logging.info(f"Merged video: {new_path}")
-
-                        # Try to remove the original files if present in output dir (safety) or temp dir
-                        try:
-                            orig_in_out = Path(output_dir) / Path(main_file).name
-                            if orig_in_out.exists() and orig_in_out != new_path:
-                                os.remove(orig_in_out)
-                                logging.info(f"Removed original main file from output dir: {orig_in_out}")
-                        except Exception as rm_err:
-                            logging.debug(f"Could not remove original main in output dir: {rm_err}")
-
-                        try:
-                            # main_path and overlay_path are in temp dir; attempt removal
-                            if main_path.exists():
-                                main_path.unlink()
-                            if overlay_path.exists():
-                                overlay_path.unlink()
-                        except Exception:
-                            pass
-
-                    except Exception as rename_err:
-                        logging.warning(f"Merged but could not rename video {base}: {rename_err}")
-                        merged_files.append(str(output_path))
-                else:
-                    logging.warning(f"Failed to merge video {base}: {result}")
-            else:
-                # Image
-                success, result = merge_images(str(main_path), str(overlay_path), str(output_path))
-                if success:
-                    try:
-                        # Use date from memories_history.json if available, otherwise use file modification time
-                        if date_obj:
-                            ts = date_obj
-                        else:
-                            try:
-                                ts = datetime.fromtimestamp(main_path.stat().st_mtime)
-                            except Exception:
-                                ts = datetime.now()
-                        date_name = ts.strftime("%Y%m%d_%H%M%S")
-                        new_name = f"{date_name}{output_path.suffix}"
-                        new_path = Path(output_dir) / new_name
-
-                        # Ensure uniqueness
-                        count = 1
-                        while new_path.exists():
-                            new_path = Path(output_dir) / f"{date_name}_{count}{output_path.suffix}"
-                            count += 1
-
-                        os.rename(output_path, new_path)
-                        merged_files.append(str(new_path))
-                        logging.info(f"Merged image: {new_path}")
-
-                        # Remove originals if present in output dir and temp dir
-                        try:
-                            orig_in_out = Path(output_dir) / Path(main_file).name
-                            if orig_in_out.exists() and orig_in_out != new_path:
-                                os.remove(orig_in_out)
-                                logging.info(f"Removed original main file from output dir: {orig_in_out}")
-                        except Exception as rm_err:
-                            logging.debug(f"Could not remove original main in output dir: {rm_err}")
-
-                        try:
-                            if main_path.exists():
-                                main_path.unlink()
-                            if overlay_path.exists():
-                                overlay_path.unlink()
-                        except Exception:
-                            pass
-
-                    except Exception as rename_err:
-                        logging.warning(f"Merged but could not rename image {base}: {rename_err}")
-                        merged_files.append(str(output_path))
-                else:
-                    logging.warning(f"Failed to merge image {base}: {result}")
-
-        return merged_files
-
-    except Exception as e:
-        logging.error(f"Error processing ZIP overlays: {e}", exc_info=True)
-        return []
-    finally:
-        # Clean up temp directory
-        if temp_dir and temp_dir.exists():
-            try:
-                shutil.rmtree(temp_dir)
-            except Exception as cleanup_error:
-                logging.debug(f"Could not clean up temp directory: {cleanup_error}")
-
-
-def download_media(url, output_path, max_retries=3, progress_callback=None, date_obj=None, merge_overlay=True):
-    """Download media file from URL with retry mechanism and optional progress callback.
-
-    Args:
-        url: URL to download from
-        output_path: Path to save the downloaded file
-        max_retries: Number of download attempts
-        progress_callback: Optional callback function for progress updates
-        date_obj: Optional datetime object from memories_history.json for accurate filenames
-        merge_overlay: Whether to merge snap overlay/caption onto media (default True)
-
-    Returns (True, None) on success, (False, None) on failure, or (True, [merged_files]) if ZIP overlay was processed.
-    """
-    last_error = None
-
-    for attempt in range(max_retries):
-        try:
-            # Exponential backoff for retries
-            if attempt > 0:
-                wait_time = 2 ** attempt
-                msg = f"Retry attempt {attempt + 1}/{max_retries} after {wait_time}s wait..."
-                logging.info(msg)
-                if progress_callback:
-                    progress_callback(msg)
-                time.sleep(wait_time)
-            else:
-                if progress_callback:
-                    progress_callback(f"Attempting download (1/{max_retries})")
-
-            response = requests.get(url, stream=True, timeout=60)
-            response.raise_for_status()
-
-            iterator = response.iter_content(chunk_size=8192)
-            try:
-                first_chunk = next(iterator)
-            except StopIteration:
-                last_error = Exception("No content in response")
-                if progress_callback:
-                    progress_callback("No content returned by server")
-                continue
-
-            magic = first_chunk[:32]
-
-            # Detect HTML error pages
-            is_html = (magic[:5].lower() == b'<!doc' or
-                       magic[:5].lower() == b'<html' or
-                       b'<html' in magic.lower() or
-                       b'<!doctype' in magic.lower())
-            if is_html:
-                last_error = Exception("HTML page instead of media file")
-                if progress_callback:
-                    progress_callback("Downloaded content is HTML (likely an error page), will retry if possible")
-                continue
-
-            # If ZIP, write directly to .zip target to avoid rename races
-            is_valid_zip = magic[:4] == b'PK\x03\x04'
-            if is_valid_zip:
-                zip_path = str(output_path) + ".zip"
-                write_path = zip_path
-            else:
-                write_path = output_path
-
-            # Write the first chunk and remaining content
-            try:
-                with open(write_path, 'wb') as fd:
-                    fd.write(first_chunk)
-                    for chunk in iterator:
-                        if chunk:
-                            fd.write(chunk)
-            except Exception as write_err:
-                last_error = write_err
-                logging.warning(f"Failed writing downloaded file to {write_path}: {write_err}")
-                try:
-                    if os.path.exists(write_path):
-                        os.remove(write_path)
-                except Exception:
-                    pass
-                continue
-
-            # If we downloaded a ZIP, try to process it
-            if is_valid_zip:
-                try:
-                    if progress_callback:
-                        progress_callback("Downloaded ZIP archive, processing...")
-                    merged = process_zip_overlay(write_path, str(Path(output_path).parent), date_obj)
-                    if merged:
-                        try:
-                            os.remove(write_path)
-                        except Exception:
-                            pass
-                        logging.info(f"Created merged images: {merged}")
-                        return (True, merged)
-                    # Fallback: extract first media file from ZIP into output_path
-                    if extract_media_from_zip(write_path, output_path):
-                        try:
-                            os.remove(write_path)
-                        except Exception:
-                            pass
-                        # Validate the extracted file below using output_path
-                        final_path = output_path
-                    else:
-                        logging.warning(f"Could not extract media from ZIP: {write_path}")
-                        final_path = write_path
-                except Exception as zip_err:
-                    logging.warning(f"Error handling ZIP file: {zip_err}")
-                    final_path = write_path
-            else:
-                final_path = write_path
-
-            # Final validations on the file we will use
-            if not os.path.exists(final_path):
-                last_error = Exception(f"Downloaded file missing: {final_path}")
-                logging.warning(str(last_error))
-                if progress_callback:
-                    progress_callback(str(last_error))
-                continue
-
-            file_size = os.path.getsize(final_path)
-            if file_size < 100:
-                logging.warning(f"Downloaded file too small ({file_size} bytes), attempt {attempt + 1}/{max_retries}")
-                try:
-                    os.remove(final_path)
-                except Exception:
-                    pass
-                last_error = Exception("File too small")
-                if progress_callback:
-                    progress_callback(f"Downloaded file too small ({file_size} bytes), will retry if possible")
-                continue
-
-            # Success
-            msg = f"Successfully downloaded file ({file_size} bytes)"
-            logging.info(msg)
-            if progress_callback:
-                progress_callback(msg)
-            return (True, None)
-
-        except requests.exceptions.RequestException as req_err:
-            last_error = req_err
-            logging.warning(f"Download attempt {attempt + 1}/{max_retries} failed: {req_err}")
-            if progress_callback:
-                progress_callback(f"Download attempt {attempt + 1}/{max_retries} failed: {req_err}")
-            # Clean up possible partial files
-            try:
-                if os.path.exists(output_path):
-                    os.remove(output_path)
-            except Exception:
-                pass
-            continue
-        except Exception as err:
-            last_error = err
-            logging.error(f"Unexpected error during download attempt {attempt + 1}/{max_retries}: {err}", exc_info=True)
-            if progress_callback:
-                progress_callback(f"Unexpected error during download attempt {attempt + 1}/{max_retries}: {err}")
-            try:
-                if os.path.exists(output_path):
-                    os.remove(output_path)
-            except Exception:
-                pass
-            continue
-
-    # Exhausted retries
-    logging.error(f"Download failed after {max_retries} attempts. Last error: {last_error}")
-    if progress_callback:
-        progress_callback(f"Download failed after {max_retries} attempts. Last error: {last_error}")
-    return (False, None)
-
-
-def validate_downloaded_file(file_path):
-    """Validate the downloaded file to ensure it is complete and not corrupted."""
-    try:
-        logging.info(f"Validating downloaded file: {file_path}")
-
-        # Check if file exists
-        if not os.path.exists(file_path):
-            logging.error(f"File does not exist: {file_path}")
-            return False
-
-        # Check file size
-        file_size = os.path.getsize(file_path)
-        if file_size < 100:  # Arbitrary minimum size for a valid file
-            logging.error(f"File is too small to be valid: {file_size} bytes")
-            return False
-
-        # Read the first few bytes to check for valid magic numbers
-        with open(file_path, 'rb') as f:
-            magic = f.read(32)
-
-        # Check for valid image formats
-        is_valid_jpg = magic[:2] == b'\xff\xd8' or magic[:3] == b'\xff\xd8\xff'
-        is_valid_png = magic[:8] == b'\x89PNG\r\n\x1a\n'
-
-        # Check for valid video formats (MP4, MOV, M4V)
-        is_valid_mp4 = (
-            len(magic) >= 12 and 
-            (magic[4:8] == b'ftyp' or  # Standard MP4
-             magic[4:8] == b'mdat' or  # Media data
-             magic[4:8] == b'moov' or  # Movie atom
-             magic[4:8] == b'wide')    # Wide atom
-        )
-        
-        # Check for ZIP file (some Snapchat exports use ZIP)
-        is_valid_zip = magic[:4] == b'PK\x03\x04'
-
-        # If the file doesn't match expected formats, it might be corrupted
-        if not (is_valid_jpg or is_valid_png or is_valid_mp4 or is_valid_zip):
-            magic_hex = magic[:8].hex()
-            logging.error(f"File format is not recognized or is corrupted (magic: {magic_hex}).")
-            return False
-
-        logging.info("File validation successful.")
-        return True
-
-    except Exception as e:
-        logging.error(f"Error during file validation: {e}", exc_info=True)
-        return False
-
-def get_file_extension(media_type):
-    """Determine file extension based on media type."""
-    if media_type == "Image":
-        return ".jpg"
-    elif media_type == "Video":
-        return ".mp4"
-    else:
-        return ".bin"
 
 def get_memory_output_dir(output_root, date_obj, create=True):
     """Return the Year/Month/Day subfolder (under output_root) for a memory's local date.
@@ -787,9 +183,7 @@ def get_memory_output_dir(output_root, date_obj, create=True):
         day_dir.mkdir(parents=True, exist_ok=True)
     return day_dir
 
-# ==================== GUI Application ====================
 
-# --- Wrappers to refactored modules (override long original implementations) ---
 def extract_media_from_zip(zip_path, output_path):
     return zip_utils.extract_media_from_zip(zip_path, output_path)
 
@@ -818,6 +212,8 @@ def get_file_extension(media_type):
     return snap_utils.get_file_extension(media_type)
 
 
+# ==================== GUI Application ====================
+
 class SnapchatDownloaderGUI:
     def __init__(self, root):
         self.root = root
@@ -825,6 +221,7 @@ class SnapchatDownloaderGUI:
         self.root.geometry("1000x800")
         self.root.resizable(True, True)
         self.root.minsize(900, 700)
+        self._set_window_icon()
         
         # Variables
         self.json_path = tk.StringVar()
@@ -890,6 +287,13 @@ class SnapchatDownloaderGUI:
         # Setup cleanup handler for orphaned processes
         self.root.protocol("WM_DELETE_WINDOW", self.on_closing)
     
+    def _set_window_icon(self):
+        try:
+            self._icon = tk.PhotoImage(file=resource_path(os.path.join("images", "icon.png")))
+            self.root.iconphoto(True, self._icon)
+        except Exception:
+            pass  # cosmetic only
+
     def setup_styles(self):
         """Configure ttk styles for a modern look."""
         style = ttk.Style()
@@ -965,9 +369,6 @@ class SnapchatDownloaderGUI:
         style.configure("Card.TRadiobutton", background=card_bg, foreground=text_color,
                         font=("Segoe UI", 9))
         style.map("Card.TRadiobutton", background=[("active", card_bg)])
-
-        # Small helper used across widgets for consistent padding
-        self._card_padding = 16
     
     def center_window(self):
         """Center the window on the screen."""
@@ -1034,11 +435,7 @@ class SnapchatDownloaderGUI:
 
     def _load_settings(self):
         """Restore last-used paths/options so repeat runs are click-through."""
-        try:
-            with open(SETTINGS_FILE, "r", encoding="utf-8") as fh:
-                data = json.load(fh)
-        except Exception:
-            return
+        data = read_settings()
         for key, var in self._settings_vars().items():
             if key in data:
                 try:
@@ -1240,7 +637,7 @@ class SnapchatDownloaderGUI:
     
     def browse_output(self):
         """Open dialog to select output directory."""
-        directory = filedialog.askdirectory(title="Select Output Directory")
+        directory = filedialog.askdirectory(title="Choose where to save your photos and videos")
         if directory:
             self.output_path.set(directory)
 
@@ -1267,10 +664,10 @@ class SnapchatDownloaderGUI:
             messagebox.showerror("Error", f"Could not open folder: {e}")
     
     def open_debug_log(self):
-        """Open the debug.log file with the default text editor."""
+        """Open the log file with the default text editor."""
         log_path = LOG_FILE
         if not os.path.exists(log_path):
-            messagebox.showinfo("Log Not Found", "debug.log doesn't exist yet. It will be created when you start a download.")
+            messagebox.showinfo("No log yet", "The log is created when you start.")
             return
         try:
             # Windows - open with default text editor
@@ -1284,25 +681,7 @@ class SnapchatDownloaderGUI:
             # Linux
             subprocess.run(['xdg-open', log_path], env=clean_subprocess_env())
         except Exception as e:
-            messagebox.showerror("Error", f"Could not open debug.log: {e}")
-    
-    def get_conversion_status(self):
-        """Check what conversion tools are available and return status message."""
-        tools = []
-        
-        if HAS_PYAV:
-            tools.append("PyAV")
-        
-        vlc_exe = find_vlc_executable()
-        if vlc_exe or HAS_VLC:
-            tools.append("VLC")
-        
-        if not tools:
-            return ("⚠ No conversion tools found. Videos will be downloaded in original format.\n"
-                    "Install PyAV (pip install av) or VLC (https://www.videolan.org/) for H.264 conversion.")
-        
-        tools_str = " & ".join(tools)
-        return f"✓ Conversion available via {tools_str}. Videos will be converted to H.264 for Windows compatibility."
+            messagebox.showerror("Error", f"Could not open the log: {e}")
     
     def log(self, message, *, refresh=True):
         """Add message to log area.
@@ -1346,36 +725,46 @@ class SnapchatDownloaderGUI:
         # require memories_history.json.
         if mode != "chatmedia":
             if not json_file:
-                messagebox.showerror("Error", "Please select a JSON file")
+                messagebox.showerror("Something is missing", "Go back to the Source step and choose your Snapchat export.")
                 return
 
             if not os.path.exists(json_file):
-                messagebox.showerror("Error", f"JSON file not found: {json_file}")
+                messagebox.showerror("File not found", f"This file has been moved or deleted:\n\n{json_file}\n\nGo back to the Source step and choose your Snapchat export again.")
                 return
 
         if not output_dir:
-            messagebox.showerror("Error", "Please select an output directory")
+            messagebox.showerror("Something is missing", "Go back to the Options step and choose where to save your files.")
             return
 
         # Local-files mode extra validation
         if mode == "local":
             memories_dir = self.memories_path.get()
             if not memories_dir:
-                messagebox.showerror("Error", "Please select the memories/ folder")
+                messagebox.showerror("Something is missing", "Go back to the Source step and choose the folder with your Snapchat ZIP files.")
                 return
             if not os.path.isdir(memories_dir):
-                messagebox.showerror("Error", f"Memories folder not found: {memories_dir}")
+                messagebox.showerror("Folder not found", f"This folder has been moved or deleted:\n\n{memories_dir}\n\nIf it is on a USB drive, check that the drive is connected.")
                 return
 
         if mode == "chatmedia":
             chat_media_dir = self.chat_media_path.get()
             if not chat_media_dir:
-                messagebox.showerror("Error", "Please select the chat_media/ folder")
+                messagebox.showerror("Something is missing", "Go back to the Source step and choose the folder with your Snapchat ZIP files.")
                 return
             if not os.path.isdir(chat_media_dir):
-                messagebox.showerror("Error", f"Chat media folder not found: {chat_media_dir}")
+                messagebox.showerror("Folder not found", f"This folder has been moved or deleted:\n\n{chat_media_dir}\n\nIf it is on a USB drive, check that the drive is connected.")
                 return
 
+        source_dir = {"local": self.memories_path.get(),
+                      "chatmedia": self.chat_media_path.get()}.get(mode)
+        if source_dir:
+            self._check_disk_space(source_dir, output_dir, mode,
+                                   lambda: self._begin_run(mode, json_file, output_dir))
+        else:
+            self._begin_run(mode, json_file, output_dir)
+
+    def _begin_run(self, mode, json_file, output_dir):
+        """Start the worker thread for a validated run."""
         # Clear log
         self.log_text.delete(1.0, tk.END)
 
@@ -1421,6 +810,64 @@ class SnapchatDownloaderGUI:
         self._save_settings()
         self._wizard_refresh()  # lock Back while running
     
+    def _check_disk_space(self, source_dir, output_dir, mode, go_ahead):
+        """Call go_ahead unless the run won't fit and the user cancels.
+
+        Measuring a big export takes a while, so it happens in the background
+        while the window stays responsive.
+        """
+        result = []
+
+        def measure():
+            try:
+                result.append(export_zip_utils.find_space_shortfalls(
+                    source_dir, output_dir, chat_media=(mode == "chatmedia")))
+            except Exception:
+                logging.exception("Could not check the free disk space")
+                result.append([])  # only a warning: never block the run
+
+        def finish():
+            if not result:
+                self.root.after(100, finish)
+                return
+            self.is_downloading = False
+            if self._confirm_disk_space(result[0]):
+                go_ahead()
+            else:
+                self.download_btn.config(state=tk.NORMAL, text=start_text)
+                self.status_label.config(text="Not started", foreground="#f39c12")
+                self._wizard_refresh()
+
+        start_text = self.download_btn.cget("text")
+        self.is_downloading = True  # locks Start and Back meanwhile
+        self.download_btn.config(state=tk.DISABLED, text="Checking disk space...")
+        self.status_label.config(text="Checking free disk space...", foreground="#00d2d3")
+        self._wizard_refresh()
+        threading.Thread(target=measure, daemon=True).start()
+        self.root.after(100, finish)
+
+    def _confirm_disk_space(self, shortfalls):
+        """Warn before a run that probably won't fit. True means go ahead."""
+        if not shortfalls:
+            return True
+        lines = [f"{drive}  needs about {export_zip_utils.format_size(needed)}, "
+                 f"has {export_zip_utils.format_size(free)} free"
+                 for drive, needed, free in shortfalls]
+        return messagebox.askyesno(
+            "You may run out of space",
+            "There may not be enough free disk space to finish:\n\n"
+            + "\n".join(lines)
+            + "\n\nYou can free up space, or save to another drive in the Options step."
+              "\n\nStart anyway?",
+            icon="warning", default="no")
+
+    def show_unexpected_error(self, error):
+        messagebox.showerror(
+            "Something went wrong",
+            "The app had to stop before it was finished. Your original Snapchat files "
+            "have not been changed.\n\nYou can start again. If it keeps happening, click "
+            f"\"Open log\" to see the details.\n\n({error})")
+
     def stop_download_func(self):
         """Stop the download process."""
         self.stop_download = True
@@ -1428,91 +875,7 @@ class SnapchatDownloaderGUI:
         self.status_label.config(text="⚠ Stopping download...", foreground="#f39c12")
         self.log("⚠ Stopping download...")
     
-    def test_zip_overlay(self):
-        """Test ZIP overlay processing with a selected file."""
-        # Open file dialog to select ZIP
-        zip_file = filedialog.askopenfilename(
-            title="Select ZIP file to test overlay processing",
-            filetypes=[("ZIP files", "*.zip"), ("All files", "*.*")],
-            initialdir=os.path.join(os.getcwd(), "test files")
-        )
-        
-        if not zip_file:
-            return
-        
-        if not os.path.exists(zip_file):
-            messagebox.showerror("Error", f"ZIP file not found: {zip_file}")
-            return
-        
-        # Get output directory
-        output_dir = self.output_path.get()
-        if not output_dir:
-            output_dir = DEFAULT_OUTPUT_DIR
-        
-        # Clear log and show processing message
-        self.log_text.delete(1.0, tk.END)
-        self.log("=" * 50)
-        self.log(f"Testing ZIP Overlay Processing")
-        self.log(f"ZIP File: {zip_file}")
-        self.log(f"Output: {output_dir}")
-        self.log("=" * 50)
-        self.log("")
-        
-        # Disable button during processing
-        self.test_zip_btn.config(state=tk.DISABLED, text="🔄 Processing...")
-        self.status_label.config(text="🔄 Processing ZIP overlay...", foreground="#00d2d3")
-        
-        # Run in separate thread to keep GUI responsive
-        thread = threading.Thread(target=self.test_zip_thread, args=(zip_file, output_dir))
-        thread.daemon = True
-        thread.start()
     
-    def test_zip_thread(self, zip_file, output_dir):
-        """Process ZIP overlay in background thread."""
-        try:
-            output_path = Path(output_dir)
-            output_path.mkdir(exist_ok=True)
-            
-            # Process the ZIP file
-            self.log("Processing ZIP file for overlays...")
-            self.log("(This may take a while for large videos)")
-            self.log("")
-            merged_files = process_zip_overlay(zip_file, output_dir, date_obj=None)
-            
-            if merged_files:
-                self.log("")
-                self.log(f"✓ Successfully processed {len(merged_files)} merged file(s):")
-                for merged_file in merged_files:
-                    self.log(f"  • {os.path.basename(merged_file)}")
-                self.log("")
-                self.log(f"Output location: {output_dir}")
-                self.status_label.config(text="✅ ZIP processing complete", foreground="#27ae60")
-                messagebox.showinfo("Success", 
-                                  f"Successfully processed ZIP overlay!\n\n"
-                                  f"Created {len(merged_files)} merged file(s) in:\n{output_dir}")
-            else:
-                self.log("")
-                self.log("⚠ No overlay pairs found in ZIP file")
-                self.log("  (Looking for files ending with -main and -overlay)")
-                self.status_label.config(text="⚠ No overlays found", foreground="#f39c12")
-                messagebox.showwarning("No Overlays", 
-                                     "No overlay pairs found in ZIP file.\n\n"
-                                     "ZIP should contain files like:\n"
-                                     "• filename-main.mp4\n"
-                                     "• filename-overlay.png")
-        
-        except Exception as e:
-            self.log("")
-            self.log(f"✗ Error processing ZIP: {e}")
-            logging.error(f"ZIP overlay test error: {e}", exc_info=True)
-            self.status_label.config(text="✗ ZIP processing failed", foreground="#e74c3c")
-            messagebox.showerror("Error", f"Failed to process ZIP overlay:\n\n{str(e)}")
-        
-        finally:
-            self.log("")
-            self.log("=" * 50)
-            # Re-enable button
-            self.test_zip_btn.config(state=tk.NORMAL, text="🧪 Test ZIP Overlay")
 
     def cleanup_temp_files(self, output_path):
         """Clean up orphaned temporary files from previous interrupted runs.
@@ -1762,7 +1125,7 @@ class SnapchatDownloaderGUI:
                             skip_download = False  # Force conversion by not skipping
                             existing_file_path = None
                         elif is_h264:
-                            log_local(f"  ✓ Video already in H.264 format")
+                            log_local("  ✓ Video already in H.264 format")
 
             # Download file (or skip if already exists)
             if not skip_download:
@@ -1836,12 +1199,12 @@ class SnapchatDownloaderGUI:
                                             log_local("    ✓ Set video metadata (mutagen)")
                                             metadata_set = True
                                             if latitude is not None and longitude is not None:
-                                                log_local("    ⚠ Location saved in a format Apple Photos can't read — install ffmpeg for full GPS support")
+                                                log_local("    ⚠ Location saved in a format Apple Photos can't read")
                                     except Exception as metadata_error:
                                         log_local(f"    ⚠ Metadata error: {metadata_error}")
 
                                 if not metadata_set:
-                                    log_local("    ℹ Video metadata not set (install ffmpeg or mutagen)")
+                                    log_local("    ℹ Video metadata not set")
 
                                 set_file_timestamps(str(merged_path), date_obj_local)
                                 log_local("    ✓ Set file timestamps")
@@ -1891,9 +1254,8 @@ class SnapchatDownloaderGUI:
                         log_local("  🔄 Checking video codec...")
 
                         # Check if any conversion tool is available
-                        if not HAS_PYAV and not find_vlc_executable() and not HAS_VLC and not check_ffmpeg():
+                        if not HAS_PYAV and not check_ffmpeg():
                             log_local("  ⚠ No conversion tools available - keeping original format")
-                            log_local("  ℹ Install PyAV (pip install av) or VLC for automatic H.264 conversion")
                             # Still count as success - video was downloaded
                         else:
                             # Pass the custom failed_dir path
@@ -1953,12 +1315,12 @@ class SnapchatDownloaderGUI:
                                     log_local("  ✓ Set video metadata (mutagen)")
                                     metadata_set = True
                                     if latitude is not None and longitude is not None:
-                                        log_local("  ⚠ Location saved in a format Apple Photos can't read — install ffmpeg for full GPS support")
+                                        log_local("  ⚠ Location saved in a format Apple Photos can't read")
                             except Exception as metadata_error:
                                 log_local(f"  ⚠ Metadata error: {metadata_error}")
 
                         if not metadata_set:
-                            log_local("  ℹ Video downloaded (install ffmpeg or mutagen for embedded metadata)")
+                            log_local("  ℹ Video downloaded")
 
                     # ALWAYS set file timestamps as final step for any media type
                     # This ensures the creation/modification date is correct even if other metadata fails
@@ -2030,12 +1392,12 @@ class SnapchatDownloaderGUI:
                                 video_metadata_set = True
                                 metadata_updated = True
                                 if latitude is not None and longitude is not None:
-                                    log_local("  ⚠ Location saved in a format Apple Photos can't read — install ffmpeg for full GPS support")
+                                    log_local("  ⚠ Location saved in a format Apple Photos can't read")
                         except Exception as metadata_error:
                             log_local(f"  ⚠ Metadata error: {metadata_error}")
                     
                     if not video_metadata_set:
-                        log_local("  ℹ Video metadata not updated (install ffmpeg or mutagen)")
+                        log_local("  ℹ Video metadata not updated")
                 
                 # Check and set file timestamps
                 try:
@@ -2067,7 +1429,7 @@ class SnapchatDownloaderGUI:
         try:
             # Create output directory
             output_path = Path(output_dir)
-            output_path.mkdir(exist_ok=True)
+            output_path.mkdir(parents=True, exist_ok=True)
             
             # Load JSON
             self.log(f"Loading JSON from: {json_file}")
@@ -2235,7 +1597,7 @@ class SnapchatDownloaderGUI:
             # Final summary
             downloaded_count = success_count - skipped_count
             self.log("=" * 50)
-            self.log(f"Download Complete!")
+            self.log("Download Complete!")
             if self.skip_existing.get():
                 self.log(f"Downloaded: {downloaded_count}")
                 self.log(f"Skipped: {skipped_count}")
@@ -2260,7 +1622,7 @@ class SnapchatDownloaderGUI:
             
         except Exception as e:
             self.log(f"\n✗ Error: {str(e)}")
-            messagebox.showerror("Error", f"An error occurred:\n{str(e)}")
+            self.show_unexpected_error(str(e))
         
         finally:
             self.download_complete()
@@ -2285,29 +1647,14 @@ class SnapchatDownloaderGUI:
         self.stop_btn.config(state=tk.DISABLED, text="⏹ Stop")
         self._wizard_refresh()
     
-    def cleanup_ffmpeg_processes(self):
-        """Kill any orphaned ffmpeg processes."""
-        try:
-            if sys.platform == 'win32':
-                # Use taskkill on Windows to terminate ffmpeg processes
-                subprocess.run(['taskkill', '/F', '/IM', 'ffmpeg.exe'], 
-                             capture_output=True, 
-                             creationflags=CREATE_NO_WINDOW, env=clean_subprocess_env())
-                logging.info("Cleaned up any orphaned ffmpeg processes")
-            else:
-                # On Unix-like systems, use pkill
-                subprocess.run(['pkill', '-9', 'ffmpeg'], capture_output=True, env=clean_subprocess_env())
-                logging.info("Cleaned up any orphaned ffmpeg processes")
-        except Exception as e:
-            # Silently fail if no ffmpeg processes exist or cleanup fails
-            logging.debug(f"ffmpeg cleanup: {e}")
-    
     def on_closing(self):
         """Handle application close event."""
+        if self.is_downloading and not messagebox.askyesno(
+                "Still working",
+                "Your files are still being processed. Close the app and stop?",
+                icon="warning", default="no"):
+            return
         self._save_settings()
-
-        # Clean up any orphaned ffmpeg processes
-        self.cleanup_ffmpeg_processes()
 
         # Stop any ongoing downloads
         if self.is_downloading:
@@ -2316,6 +1663,7 @@ class SnapchatDownloaderGUI:
 
         # Destroy the window
         self.root.destroy()
+        stop_running_tools()
 
     def _detect_tz_offset(self, main_files, memories_dir, json_items):
         """Infer the UTC offset Snapchat used when writing file mtimes."""
@@ -2388,7 +1736,7 @@ class SnapchatDownloaderGUI:
         """Apply JSON metadata to already-downloaded local memory files."""
         try:
             output_path = Path(output_dir)
-            output_path.mkdir(exist_ok=True)
+            output_path.mkdir(parents=True, exist_ok=True)
 
             extract_root = self._maybe_extract_export_zips(memories_root)
             if extract_root is None:
@@ -2816,7 +2164,7 @@ class SnapchatDownloaderGUI:
         except Exception as exc:
             self.log(f"\n✗ Error: {exc}")
             logging.error("process_local_files_thread error", exc_info=True)
-            messagebox.showerror("Error", f"An error occurred:\n{exc}")
+            self.show_unexpected_error(exc)
         finally:
             self.download_complete()
 
@@ -2824,7 +2172,7 @@ class SnapchatDownloaderGUI:
         """Merge captions and fix metadata for a chat_media export folder."""
         try:
             output_path = Path(output_dir)
-            output_path.mkdir(exist_ok=True)
+            output_path.mkdir(parents=True, exist_ok=True)
 
             extract_root = self._maybe_extract_export_zips(chat_media_dir)
             if extract_root is None:
@@ -3264,7 +2612,7 @@ def _apply_file_metadata(path, is_video, date_obj, lat, lon, tz_offset, log_fn):
         # remuxed losslessly; only HEVC/other codecs, or High-profile /
         # full-range H.264 when the user opted into iCloud compatibility
         # (iCloud's web uploader rejects those), are re-encoded (issue #14).
-        if HAS_PYAV or find_vlc_executable() or HAS_VLC or check_ffmpeg():
+        if HAS_PYAV or check_ffmpeg():
             try:
                 failed_dir = str(Path(path).parent / "failed_conversions")
                 ok, result = convert_hevc_to_h264(path, output_path=path, failed_dir_path=failed_dir)
@@ -3294,11 +2642,11 @@ def _apply_file_metadata(path, is_video, date_obj, lat, lon, tz_offset, log_fn):
                     log_fn("    ✓ Video metadata (mutagen)")
                     meta_set = True
                     if lat is not None and lon is not None:
-                        log_fn("    ⚠ Location saved in a format Apple Photos can't read — install ffmpeg for full GPS support")
+                        log_fn("    ⚠ Location saved in a format Apple Photos can't read")
             except Exception as exc:
                 log_fn(f"    ⚠ Metadata error: {exc}")
         if not meta_set:
-            log_fn("    ℹ Video metadata not set (install ffmpeg or mutagen)")
+            log_fn("    ℹ Video metadata not set")
     else:
         if HAS_PIEXIF and ext in (".jpg", ".jpeg"):
             try:
@@ -3319,10 +2667,22 @@ def _copy_file_with_metadata(src, dst, is_video, date_obj, lat, lon, tz_offset, 
 
 # ==================== Main ====================
 
+def _mark_as_running():
+    """Let the Windows installer and uninstaller notice an open app (AppMutex
+    in installer/windows.iss). Windows releases the mutex when the app exits."""
+    if sys.platform == "win32":
+        import ctypes
+        ctypes.windll.kernel32.CreateMutexW(None, False, "AllInOneSnapchatDownloaderRunning")
+
+
 def main():
     """Main function to run the GUI."""
+    if len(sys.argv) == 3 and sys.argv[1] == "--self-test":
+        import self_test  # used by installer/build.py to check a finished build
+        sys.exit(self_test.run(sys.argv[2]))
+    _mark_as_running()
     root = tk.Tk()
-    app = SnapchatDownloaderGUI(root)
+    SnapchatDownloaderGUI(root)
     root.mainloop()
 
 if __name__ == "__main__":

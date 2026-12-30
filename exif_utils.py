@@ -128,7 +128,7 @@ def set_image_exif_metadata(file_path, date_obj, latitude, longitude, timezone_o
         img = Image.open(file_path)
         img_format = img.format
         img.close()
-    except Exception as e:
+    except Exception:
         logging.exception("Failed to open image for EXIF write: %s", file_path)
         return False
 

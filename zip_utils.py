@@ -5,16 +5,12 @@ from pathlib import Path
 import zipfile
 import tempfile
 import re
-import sys
 import subprocess
 from datetime import datetime
 
 from fs_utils import copy_file, is_macos_metadata
-from subprocess_env import clean_subprocess_env
+from subprocess_env import run_tool
 import video_utils
-
-# Windows-specific subprocess flag to prevent command windows from popping up
-CREATE_NO_WINDOW = 0x08000000 if sys.platform == 'win32' else 0
 
 # Pillow detection
 HAS_PIL = False
@@ -34,7 +30,7 @@ def extract_media_from_zip(zip_path, output_path):
             media_extensions = ('.jpg', '.jpeg', '.png', '.mp4', '.mov', '.m4v', '.heic')
             media_files = [f for f in file_list if f.lower().endswith(media_extensions)]
             if not media_files:
-                logging.warning(f"No media files found in ZIP archive")
+                logging.warning("No media files found in ZIP archive")
                 return False
             media_file = media_files[0]
             logging.info(f"Extracting: {media_file}")
@@ -232,10 +228,8 @@ def _export_overlay_cycle(overlay_path, dest_dir, fps=OVERLAY_FPS):
 
 
 def _run_ffmpeg(cmd, timeout=300):
-    proc = subprocess.run(
-        cmd, capture_output=True, text=True, timeout=timeout,
-        creationflags=CREATE_NO_WINDOW, env=clean_subprocess_env(),
-    )
+    proc = run_tool(
+        cmd, timeout=timeout)
     return proc.returncode, proc.stderr
 
 
@@ -403,10 +397,8 @@ def merge_video_overlay(main_video_path, overlay_image_path, output_path):
                 '-of', 'default=noprint_wrappers=1:nokey=1',
                 str(main_video_path)
             ]
-            probe_result = subprocess.run(
-                probe_cmd, capture_output=True, text=True, 
-                timeout=10, creationflags=CREATE_NO_WINDOW, env=clean_subprocess_env()
-            )
+            probe_result = run_tool(
+                probe_cmd, timeout=10)
             video_duration = float(probe_result.stdout.strip())
             logging.info(f"Main video duration: {video_duration} seconds")
         except Exception as probe_error:
@@ -474,10 +466,8 @@ def merge_video_overlay(main_video_path, overlay_image_path, output_path):
                         '-of', 'default=noprint_wrappers=1:nokey=1',
                         str(output_path)
                     ]
-                    verify_result = subprocess.run(
-                        verify_cmd, capture_output=True, text=True,
-                        timeout=10, creationflags=CREATE_NO_WINDOW, env=clean_subprocess_env()
-                    )
+                    verify_result = run_tool(
+                        verify_cmd, timeout=10)
                     output_duration = float(verify_result.stdout.strip())
                     logging.info(f"Output video duration: {output_duration} seconds")
                     
@@ -517,12 +507,10 @@ def probe_duration(path):
     if shutil.which('ffprobe') is None:
         return None
     try:
-        probe = subprocess.run(
+        probe = run_tool(
             ['ffprobe', '-v', 'error', '-show_entries', 'format=duration',
              '-of', 'default=nw=1:nk=1', str(path)],
-            capture_output=True, text=True, timeout=15,
-            creationflags=CREATE_NO_WINDOW, env=clean_subprocess_env(),
-        )
+            timeout=15)
         return float(probe.stdout.strip())
     except Exception:
         return None
@@ -535,12 +523,10 @@ _CONCAT_KEYS = ('video_codec', 'profile', 'pix_fmt', 'width', 'height',
 def _video_timescale(path):
     """Video track timescale (time_base denominator), or None if unknown."""
     try:
-        probe = subprocess.run(
+        probe = run_tool(
             ['ffprobe', '-v', 'error', '-select_streams', 'v:0',
              '-show_entries', 'stream=time_base', '-of', 'default=nw=1:nk=1', str(path)],
-            capture_output=True, text=True, timeout=15,
-            creationflags=CREATE_NO_WINDOW, env=clean_subprocess_env(),
-        )
+            timeout=15)
         return int(probe.stdout.strip().split('/')[1])
     except Exception:
         return None
@@ -646,13 +632,11 @@ def concat_video_segments(input_paths, output_path):
         segments_have_audio = []
         for p in input_paths:
             try:
-                probe = subprocess.run(
+                probe = run_tool(
                     ['ffprobe', '-v', 'error', '-select_streams', 'a',
                      '-show_entries', 'stream=codec_type',
                      '-of', 'default=nw=1:nk=1', str(p)],
-                    capture_output=True, text=True, timeout=10,
-                    creationflags=CREATE_NO_WINDOW, env=clean_subprocess_env(),
-                )
+                    timeout=10)
                 segments_have_audio.append('audio' in probe.stdout)
             except Exception:
                 segments_have_audio.append(False)
@@ -687,10 +671,8 @@ def concat_video_segments(input_paths, output_path):
             ])
 
         timeout = max(300, 60 * n)
-        proc = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=timeout,
-            creationflags=CREATE_NO_WINDOW, env=clean_subprocess_env(),
-        )
+        proc = run_tool(
+            cmd, timeout=timeout)
         if proc.returncode != 0:
             logging.error(f"ffmpeg concat failed: {proc.stderr[-500:]}")
             return False, proc.stderr.splitlines()[-1] if proc.stderr else 'ffmpeg failed'

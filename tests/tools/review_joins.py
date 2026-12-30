@@ -37,7 +37,6 @@ must not be inside EXPORT_DIR. Output comes from personal data: keep it out
 of the repo. Needs ffmpeg and ffprobe on PATH.
 """
 import argparse
-import glob
 import html
 import json
 import os

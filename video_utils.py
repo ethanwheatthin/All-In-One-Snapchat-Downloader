@@ -9,10 +9,11 @@ from datetime import datetime
 from fractions import Fraction
 
 from fs_utils import copy_file
-from subprocess_env import clean_subprocess_env
+import tool_installer
+from subprocess_env import run_tool
 
-# Windows-specific subprocess flag to prevent command windows from popping up
-CREATE_NO_WINDOW = 0x08000000 if sys.platform == 'win32' else 0
+# Other modules look ffmpeg up on PATH directly, so set it up right away.
+tool_installer.ensure_on_path()
 
 # Optional libs
 HAS_MUTAGEN = False
@@ -28,13 +29,6 @@ try:
     HAS_PYAV = True
 except Exception:
     HAS_PYAV = False
-
-HAS_VLC = False
-try:
-    import vlc
-    HAS_VLC = True
-except Exception:
-    HAS_VLC = False
 
 # PIL for frame rotation during video conversion
 HAS_PIL = False
@@ -119,7 +113,7 @@ def _get_video_rotation(file_path):
                 '-show_entries', 'stream_tags=rotate:stream_side_data_list',
                 '-of', 'json', str(file_path)
             ]
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=10, creationflags=CREATE_NO_WINDOW, env=clean_subprocess_env())
+            result = run_tool(cmd, timeout=10)
             if result.returncode == 0 and result.stdout.strip():
                 data = _json.loads(result.stdout)
                 streams = data.get('streams', [])
@@ -168,14 +162,7 @@ def _get_video_rotation(file_path):
 
 
 def check_ffmpeg():
-    import shutil
-    # A portable build previously fetched by the "Download for me" button
-    # lives in a per-user app dir that is not on PATH — add it back first.
-    try:
-        import tool_installer
-        tool_installer.ensure_on_path()
-    except Exception:
-        pass
+    tool_installer.ensure_on_path()
     if shutil.which('ffmpeg'):
         return True
     # GUI apps on macOS are launched by LaunchServices/Finder, not a login shell,
@@ -195,10 +182,6 @@ def check_ffmpeg():
             os.environ['PATH'] = d + os.pathsep + os.environ.get('PATH', '')
             return True
     return False
-
-
-def check_vlc():
-    return HAS_VLC
 
 
 # ---------------------------------------------------------------------------
@@ -270,13 +253,12 @@ def probe_video_codecs(file_path):
     if check_ffmpeg() and shutil.which('ffprobe'):
         try:
             import json
-            proc = subprocess.run(
+            proc = run_tool(
                 ['ffprobe', '-v', 'error', '-show_entries',
                  'stream=codec_type,codec_name,profile,pix_fmt,color_range,'
                  'width,height,sample_rate,channels',
                  '-of', 'json', str(file_path)],
-                capture_output=True, text=True, timeout=15,
-                creationflags=CREATE_NO_WINDOW, env=clean_subprocess_env())
+                timeout=15)
             if proc.returncode == 0:
                 for s in json.loads(proc.stdout or '{}').get('streams', []):
                     if s.get('codec_type') == 'video' and info['video_codec'] is None:
@@ -358,15 +340,13 @@ def remux_video(input_path, output_path):
             cmd = ['ffmpeg', '-y', '-i', str(input_path),
                    '-map', '0', '-c', 'copy', '-map_metadata', '0',
                    *mp4_output_args(output_path), str(temp_output)]
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300,
-                                  creationflags=CREATE_NO_WINDOW, env=clean_subprocess_env())
+            proc = run_tool(cmd, timeout=300)
             if proc.returncode != 0 or not temp_output.exists() or temp_output.stat().st_size < 1000:
                 # Some odd data streams can't go into MP4; retry with A/V only.
                 cmd = ['ffmpeg', '-y', '-i', str(input_path),
                        '-map', '0:v:0', '-map', '0:a?', '-c', 'copy', '-map_metadata', '0',
                        *mp4_output_args(output_path), str(temp_output)]
-                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300,
-                                      creationflags=CREATE_NO_WINDOW, env=clean_subprocess_env())
+                proc = run_tool(cmd, timeout=300)
             if proc.returncode != 0 or not temp_output.exists() or temp_output.stat().st_size < 1000:
                 raise RuntimeError(f"ffmpeg remux failed: {(proc.stderr or '')[-300:]}")
             os.replace(str(temp_output), str(output_path))
@@ -388,33 +368,6 @@ def remux_video(input_path, output_path):
             return True, output_path
         except Exception as copy_err:
             return False, str(copy_err)
-
-
-def find_vlc_executable():
-    if sys.platform == 'win32':
-        vlc_paths = [
-            r"C:\Program Files\VideoLAN\VLC\vlc.exe",
-            r"C:\Program Files (x86)\VideoLAN\VLC\vlc.exe",
-        ]
-    elif sys.platform == 'darwin':
-        vlc_paths = [
-            "/Applications/VLC.app/Contents/MacOS/VLC",
-            os.path.expanduser("~/Applications/VLC.app/Contents/MacOS/VLC"),
-        ]
-    else:
-        vlc_paths = [
-            "/usr/bin/vlc",
-            "/usr/local/bin/vlc",
-            "/snap/bin/vlc",
-            "/var/lib/flatpak/exports/bin/org.videolan.VLC",
-        ]
-    vlc_in_path = shutil.which('vlc')
-    if vlc_in_path:
-        return vlc_in_path
-    for p in vlc_paths:
-        if os.path.exists(p):
-            return p
-    return None
 
 
 def validate_video_file(file_path, min_duration=0.1, min_size=1000):
@@ -458,7 +411,7 @@ def validate_video_file(file_path, min_duration=0.1, min_size=1000):
                 '-of', 'default=noprint_wrappers=1:nokey=1',
                 str(file_path)
             ]
-            result = subprocess.run(cmd_format, capture_output=True, text=True, timeout=10, creationflags=CREATE_NO_WINDOW, env=clean_subprocess_env())
+            result = run_tool(cmd_format, timeout=10)
             if result.returncode == 0 and result.stdout.strip():
                 try:
                     info['duration'] = float(result.stdout.strip())
@@ -472,7 +425,7 @@ def validate_video_file(file_path, min_duration=0.1, min_size=1000):
                 '-of', 'json',
                 str(file_path)
             ]
-            result = subprocess.run(cmd_streams, capture_output=True, text=True, timeout=10, creationflags=CREATE_NO_WINDOW, env=clean_subprocess_env())
+            result = run_tool(cmd_streams, timeout=10)
             if result.returncode == 0:
                 import json
                 data = json.loads(result.stdout)
@@ -504,159 +457,6 @@ def validate_video_file(file_path, min_duration=0.1, min_size=1000):
     # Fallback: if ffprobe not available or failed, just check size
     logging.debug(f"Video validation (size-only): {file_path} - {file_size} bytes")
     return True, info
-
-
-def convert_with_vlc(input_path, output_path=None):
-    """Convert video using VLC (Python bindings or subprocess).
-    
-    Returns:
-        Tuple of (success: bool, result: Path or error_message: str)
-    """
-    input_path = sanitize_path(input_path)
-    
-    if output_path is None:
-        base = input_path.stem
-        ext = input_path.suffix
-        output_path = input_path.parent / f"{base}_converted{ext}"
-    else:
-        output_path = sanitize_path(output_path)
-
-    if HAS_VLC:
-        try:
-            return convert_with_vlc_python(input_path, output_path)
-        except Exception as e:
-            logging.warning(f"python-vlc failed: {e}. Trying subprocess method...")
-
-    return convert_with_vlc_subprocess(input_path, output_path)
-
-
-def convert_with_vlc_python(input_path, output_path):
-    """Convert video using VLC Python bindings.
-    
-    Returns:
-        Tuple of (success: bool, result: Path or error_message: str)
-    """
-    input_path = sanitize_path(input_path)
-    output_path = sanitize_path(output_path)
-    
-    try:
-        logging.info(f"Converting with VLC (Python bindings): {input_path}")
-        instance = vlc.Instance('--no-xlib')
-        player = instance.media_player_new()
-        media = instance.media_new(str(input_path))
-
-        # Use forward slashes for VLC compatibility
-        output_str = str(output_path).replace('\\', '/')
-        transcode_options = (
-            f"#transcode{{"
-            f"vcodec=h264,venc=x264{{preset=medium,profile=main}}}}:"
-            f"standard{{access=file,mux=mp4,dst={output_str}}}"
-        )
-        media.add_option(f":sout={transcode_options}")
-        media.add_option(":sout-keep")
-        player.set_media(media)
-        player.play()
-
-        timeout = 300
-        start_time = time.time()
-        while time.time() - start_time < timeout:
-            state = player.get_state()
-            if state == vlc.State.Ended:
-                break
-            elif state == vlc.State.Error:
-                player.stop()
-                return False, "VLC conversion error"
-            time.sleep(0.5)
-        else:
-            player.stop()
-            if output_path.exists():
-                output_path.unlink()
-            return False, "VLC conversion timed out"
-
-        player.stop()
-        player.release()
-        media.release()
-
-        if output_path.exists() and output_path.stat().st_size > 1000:
-            logging.info(f"VLC Python conversion successful: {output_path}")
-            return True, output_path
-        else:
-            if output_path.exists():
-                output_path.unlink()
-            return False, "VLC conversion failed"
-
-    except Exception as e:
-        logging.error(f"VLC Python conversion error: {e}", exc_info=True)
-        if output_path.exists():
-            try:
-                output_path.unlink()
-            except Exception:
-                pass
-        raise
-
-
-def convert_with_vlc_subprocess(input_path, output_path):
-    """Convert video using VLC subprocess with proper path sanitization.
-    
-    Returns:
-        Tuple of (success: bool, result: Path or error_message: str)
-    """
-    vlc_path = find_vlc_executable()
-    if not vlc_path:
-        logging.error("VLC executable not found on system")
-        return False, "VLC not installed"
-    
-    # Sanitize paths to prevent trailing brace issues
-    input_path = sanitize_path(input_path)
-    output_path = sanitize_path(output_path)
-    
-    # CRITICAL: Use quotes around path in --sout to prevent issues with special chars
-    # Also escape the braces in the transcode options properly
-    output_str = str(output_path).replace('\\', '/')  # VLC prefers forward slashes
-    
-    cmd = [
-        vlc_path, "-I", "dummy", "--no-repeat", "--no-loop",
-        str(input_path),
-        "--sout",
-        (f"#transcode{{vcodec=h264,venc=x264{{preset=medium,profile=main}}}}:"
-         f"standard{{access=file,mux=mp4,dst={output_str}}}"),
-        "vlc://quit"
-    ]
-
-    logging.debug(f"VLC command: {' '.join(cmd)}")
-    logging.info(f"Converting with VLC subprocess: {input_path} -> {output_path}")
-    
-    try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=300, creationflags=CREATE_NO_WINDOW, env=clean_subprocess_env())
-        
-        # Log stderr for debugging
-        if result.stderr:
-            logging.debug(f"VLC stderr: {result.stderr[:500]}")
-        
-        if output_path.exists() and output_path.stat().st_size > 1000:
-            logging.info(f"VLC subprocess conversion successful: {output_path}")
-            return True, output_path
-        else:
-            if output_path.exists():
-                output_path.unlink()
-            logging.error(f"VLC subprocess conversion failed - output not created or too small")
-            return False, "VLC subprocess conversion failed"
-    except subprocess.TimeoutExpired:
-        logging.error("VLC subprocess conversion timed out")
-        if output_path.exists():
-            try:
-                output_path.unlink()
-            except Exception:
-                pass
-        return False, "VLC subprocess timeout"
-    except Exception as e:
-        logging.error(f"VLC subprocess conversion error: {e}", exc_info=True)
-        if output_path.exists():
-            try:
-                output_path.unlink()
-            except Exception:
-                pass
-        return False, str(e)
 
 
 def set_video_metadata(file_path, date_obj, latitude, longitude, timezone_offset=None):
@@ -752,7 +552,7 @@ def set_video_metadata(file_path, date_obj, latitude, longitude, timezone_offset
             os.remove(backup_path)
             logging.info("Successfully set video metadata using mutagen: %s", file_path)
             return True
-        except Exception as e:
+        except Exception:
             logging.exception("Error writing mutagen metadata, restoring backup if any: %s", file_path)
             if os.path.exists(backup_path):
                 try:
@@ -1121,7 +921,7 @@ def set_video_metadata_ffmpeg(file_path, date_obj, latitude, longitude, timezone
         cmd.append(str(temp_output))
 
         logging.debug(f"Setting video metadata with ffmpeg: {' '.join(cmd)}")
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=60, creationflags=CREATE_NO_WINDOW, env=clean_subprocess_env())
+        result = run_tool(cmd, timeout=60)
 
         if result.returncode == 0 and os.path.exists(temp_output):
             try:
@@ -1208,7 +1008,7 @@ def enforce_portrait_video(file_path, timeout=300, bake=False):
                 out_path
             ]
             logging.info(f"enforce_portrait: applying {rotation}° via ffmpeg auto-rotate")
-            proc = subprocess.run(ffmpeg_cmd, capture_output=True, text=True, timeout=timeout, creationflags=CREATE_NO_WINDOW, env=clean_subprocess_env())
+            proc = run_tool(ffmpeg_cmd, timeout=timeout)
             if proc.returncode == 0 and os.path.exists(out_path) and os.path.getsize(out_path) > 1000:
                 try:
                     backup = f"{file_path}.backup"
@@ -1370,7 +1170,7 @@ def _convert_with_ffmpeg(input_path, output_path=None):
         ]
         
         logging.info(f"ffmpeg conversion command (auto-rotate): {' '.join(cmd)}")
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300, creationflags=CREATE_NO_WINDOW, env=clean_subprocess_env())
+        proc = run_tool(cmd, timeout=300)
         
         if proc.returncode != 0:
             logging.error(f"ffmpeg conversion failed: {proc.stderr}")
@@ -1446,15 +1246,8 @@ def convert_hevc_to_h264(input_path, output_path=None, max_attempts=3, failed_di
     audio_copy = (info.get('audio_codec') or '') in _MP4_COPYABLE_AUDIO
     
     if not HAS_PYAV:
-        logging.warning("PyAV not installed. Attempting ffmpeg then VLC fallback...")
-        # Try ffmpeg-based conversion with proper rotation handling first
-        if check_ffmpeg():
-            success, result = _convert_with_ffmpeg(input_path, output_path)
-            if success:
-                return success, result
-            logging.warning("ffmpeg conversion failed, trying VLC...")
-        # Fall back to VLC (note: VLC preserves display matrix for player handling)
-        return convert_with_vlc(input_path, output_path)
+        logging.warning("PyAV not installed. Using ffmpeg directly")
+        return _convert_with_ffmpeg(input_path, output_path)
 
     # Use temp file in same directory for atomic replace
     if output_path is None:
@@ -1691,64 +1484,14 @@ def convert_hevc_to_h264(input_path, output_path=None, max_attempts=3, failed_di
             
             time.sleep(0.5)
 
-    # All PyAV attempts exhausted - try ffmpeg direct, then VLC fallback
+    # All PyAV attempts exhausted - try ffmpeg direct
     logging.info(f"All PyAV attempts failed for {input_path}. Trying ffmpeg direct conversion...")
     
     # Try ffmpeg direct conversion (handles rotation properly)
-    if check_ffmpeg():
-        ffmpeg_success, ffmpeg_result = _convert_with_ffmpeg(input_path, output_path)
-        if ffmpeg_success:
-            return ffmpeg_success, ffmpeg_result
-        logging.warning(f"ffmpeg direct conversion also failed: {ffmpeg_result}")
-    
-    time.sleep(1)
-    
-    # VLC fallback also uses temp file
-    # NOTE: VLC doesn't apply rotation - after VLC transcodes, we use ffmpeg to
-    # strip/bake the display matrix so Windows players show correct orientation
-    vlc_temp = output_path.parent / f"{output_path.stem}.vlc_temp{output_path.suffix}"
-    vlc_success, vlc_result = convert_with_vlc(input_path, vlc_temp)
-    
-    if vlc_success:
-        # Validate VLC output
-        is_valid, validation_info = validate_video_file(vlc_temp)
-        if is_valid:
-            # After VLC transcodes the codec, use ffmpeg to fix rotation
-            rotation = _get_video_rotation(vlc_temp)
-            if rotation in (90, 180, 270) and check_ffmpeg():
-                logging.info(f"VLC output has {rotation}° rotation - applying via ffmpeg post-process...")
-                ffmpeg_fix_success, ffmpeg_fix_result = _convert_with_ffmpeg(vlc_temp, output_path)
-                if vlc_temp.exists():
-                    try:
-                        vlc_temp.unlink()
-                    except Exception:
-                        pass
-                if ffmpeg_fix_success:
-                    logging.info(f"VLC + ffmpeg rotation fix successful: {output_path}")
-                    return True, output_path
-                else:
-                    logging.warning(f"ffmpeg rotation fix after VLC failed: {ffmpeg_fix_result}")
-                    # Fall through - still try to use the VLC output as-is
-                    # Re-run VLC since we deleted vlc_temp
-                    vlc_success, vlc_result = convert_with_vlc(input_path, vlc_temp)
-                    if not vlc_success:
-                        # Can't recover
-                        pass
-            
-            # No rotation needed or ffmpeg not available - use VLC output directly
-            if vlc_temp.exists():
-                try:
-                    os.replace(str(vlc_temp), str(output_path))
-                    logging.info(f"VLC fallback conversion successful: {output_path}")
-                    return True, output_path
-                except Exception as e:
-                    logging.error(f"Failed to replace after VLC conversion: {e}")
-                    if vlc_temp.exists():
-                        vlc_temp.unlink()
-        else:
-            logging.warning(f"VLC conversion validation failed: {validation_info.get('error')}")
-            if vlc_temp.exists():
-                vlc_temp.unlink()
+    ffmpeg_success, ffmpeg_result = _convert_with_ffmpeg(input_path, output_path)
+    if ffmpeg_success:
+        return ffmpeg_success, ffmpeg_result
+    logging.warning(f"ffmpeg direct conversion also failed: {ffmpeg_result}")
 
     # Complete failure - move to failed_conversions with logs
     failed_dir = Path(failed_dir_path)
@@ -1758,12 +1501,10 @@ def convert_hevc_to_h264(input_path, output_path=None, max_attempts=3, failed_di
     error_log_path = failed_dir / f"{input_path.stem}_error_{int(time.time())}.log"
     try:
         with open(error_log_path, 'w', encoding='utf-8') as f:
-            f.write(f"Failed conversion: {input_path}\\n")
-            f.write(f"PyAV: Failed after {max_attempts} attempts\\n")
-            f.write(f"VLC: {vlc_result if not vlc_success else 'Failed validation'}\\n")
-            f.write(f"Timestamp: {datetime.now().isoformat()}\\n")
-            if isinstance(vlc_result, str):
-                f.write(f"\\nVLC Error Details:\\n{vlc_result}\\n")
+            f.write(f"Failed conversion: {input_path}\n")
+            f.write(f"PyAV: Failed after {max_attempts} attempts\n")
+            f.write(f"ffmpeg: {ffmpeg_result}\n")
+            f.write(f"Timestamp: {datetime.now().isoformat()}\n")
         logging.info(f"Saved error log: {error_log_path}")
     except Exception as log_error:
         logging.error(f"Failed to save error log: {log_error}")
@@ -1776,4 +1517,4 @@ def convert_hevc_to_h264(input_path, output_path=None, max_attempts=3, failed_di
         logging.error(f"Failed to copy {input_path} to {failed_path}: {copy_error}")
 
     logging.error(f"All conversion attempts failed for {input_path}")
-    return False, f"Failed after {max_attempts} PyAV attempts and VLC fallback"
+    return False, f"Failed after {max_attempts} PyAV attempts, then ffmpeg: {ffmpeg_result}"

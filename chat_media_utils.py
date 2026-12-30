@@ -29,16 +29,12 @@ import json
 import logging
 import os
 import re
-import subprocess
-import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fs_utils import is_macos_metadata
-from subprocess_env import clean_subprocess_env
-
-CREATE_NO_WINDOW = 0x08000000 if sys.platform == 'win32' else 0
+from subprocess_env import run_tool
 
 try:
     from PIL import Image as PILImage
@@ -47,7 +43,6 @@ except Exception:
     HAS_PIL = False
 
 VIDEO_EXTS = ('.mp4', '.mov', '.m4v', '.avi', '.mkv', '.webm')
-IMAGE_EXTS = ('.jpg', '.jpeg', '.png', '.webp', '.gif', '.heic')
 
 _B_RE = re.compile(r'^(\d{4}-\d{2}-\d{2})_(b~[^.]+)\.(\w+)$')
 # id part variants seen in real exports:
@@ -479,12 +474,10 @@ def collect_claimed_ids(standalone_records):
 def get_video_creation_time(file_path):
     """Embedded creation_time of a video as aware UTC datetime, or None."""
     try:
-        result = subprocess.run(
+        result = run_tool(
             ['ffprobe', '-v', 'error', '-show_entries', 'format_tags=creation_time',
              '-of', 'default=nw=1:nk=1', str(file_path)],
-            capture_output=True, text=True, timeout=15,
-            creationflags=CREATE_NO_WINDOW, env=clean_subprocess_env(),
-        )
+            timeout=15)
         raw = result.stdout.strip()
         if not raw:
             return None
@@ -684,10 +677,10 @@ def resolve_timestamp(record):
 
 def _extract_first_frame(video_path, out_path):
     try:
-        result = subprocess.run(
+        result = run_tool(
             ['ffmpeg', '-y', '-v', 'error', '-i', str(video_path),
              '-frames:v', '1', str(out_path)],
-            capture_output=True, timeout=30, creationflags=CREATE_NO_WINDOW, env=clean_subprocess_env(),
+            timeout=30, text=False,
         )
         return result.returncode == 0 and os.path.exists(out_path)
     except Exception:

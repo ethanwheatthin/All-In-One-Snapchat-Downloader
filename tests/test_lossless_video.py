@@ -2,7 +2,6 @@
 Issue #14: H.264/AAC sources must not be re-encoded; HEVC is transcoded by
 default; audio is stream-copied; MP4 outputs carry +faststart.
 """
-import hashlib
 import os
 import shutil
 import subprocess
@@ -87,11 +86,6 @@ def test_audio_codec_args():
 def test_mp4_output_args():
     assert video_utils.mp4_output_args('a.mp4') == ['-movflags', '+faststart', '-f', 'mp4']
     assert video_utils.mp4_output_args('a.mov') == ['-movflags', '+faststart']
-
-
-def test_vlc_commands_do_not_transcode_audio():
-    src = open(video_utils.__file__, encoding='utf-8').read()
-    assert 'acodec=mp3' not in src
 
 
 # ---- real files ------------------------------------------------------------
