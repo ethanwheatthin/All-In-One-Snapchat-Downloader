@@ -352,6 +352,10 @@ class WizardController(ttk.Frame):
                 name.config(fg=MUTED, font=("Segoe UI", 10))
 
 
+FFMPEG_INCLUDED_TEXT = ("✓ FFmpeg is now bundled with the app, so there's nothing "
+                        "extra to install.")
+
+
 class TaskStep(WizardStep):
     """Step 1 — pick what to process."""
 
@@ -378,6 +382,10 @@ class TaskStep(WizardStep):
             row, 1, "💬", "Chat media",
             "Do the same for the photos and videos you sent and received "
             "in chats.")
+
+        # Only when it's true: a run from source may have no FFmpeg at all.
+        if tool_installer.bundled_ffmpeg_dir():
+            self.info(self.body, FFMPEG_INCLUDED_TEXT, style="PageInfo.TLabel", pady=(14, 0))
 
         self._highlight(self.app.task_choice.get())
         self.tools_card = None
