@@ -171,7 +171,7 @@ Choose where to save the finished files and what to do with captions and sticker
 
 ![The Options step](images/wizard_step3_options.png)
 
-The defaults under **Advanced options** suit most people. Click it to see or change them:
+The defaults under **Advanced options** suit most people:
 
 | Option | Default | What it does |
 |---|---|---|
@@ -411,10 +411,14 @@ Pushing a version tag (`v*`) makes [GitHub Actions](.github/workflows/build.yml)
 
 Bug reports, feature ideas, and pull requests are welcome. Start with a [GitHub issue](https://github.com/ethanwheatthin/All-In-One-Snapchat-Downloader/issues).
 
+The bundled FFmpeg, the Windows installer, and the automated build come from [runarmod's fork](https://github.com/runarmod/All-In-One-Snapchat-Downloader).
+
 This project is a rewrite of the original [Snapchat Memories Downloader GUI](https://github.com/ethanwheatthin/Snapchat_Memories_Downloader_GUI), which is now archived.
 
 ## License and disclaimer
 
-This project is provided as-is for personal use. Use it responsibly and in accordance with Snapchat's Terms of Service.
+This project is licensed under the [MIT License](LICENSE). You may use, change, and share it, as long as you keep the copyright and license notice. The bundled FFmpeg is a separate program with [its own license](#ffmpeg).
+
+The app comes with no warranty. Use it responsibly and in accordance with Snapchat's Terms of Service.
 
 It is not affiliated with, endorsed by, or connected to Snap Inc. or Snapchat. It is an independent tool that helps people work with their own data from Snapchat's official export.

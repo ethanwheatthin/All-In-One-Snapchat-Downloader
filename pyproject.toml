@@ -1,8 +1,9 @@
 [project]
 name = "all-in-one-snapchat-downloader"
-version = "10.1.0"
+version = "11.0.1"
 description = "Turn a Snapchat data export into an organized photo and video library"
 readme = "README.md"
+license = { file = "LICENSE" }
 requires-python = ">=3.11"
 dependencies = [
     "av",

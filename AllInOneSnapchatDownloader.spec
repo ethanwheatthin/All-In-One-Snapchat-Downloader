@@ -10,7 +10,7 @@ import tool_installer
 _ffmpeg = tool_installer.vendor_ffmpeg(SPECPATH, os.environ.get('TARGET_ARCH'))
 _ext = '.exe' if sys.platform == 'win32' else ''
 
-datas = [('images/venmo_qr.png', 'images'), ('images/icon.png', 'images')]
+datas = [('images/venmo_qr.png', 'images'), ('images/icon.png', 'images'), ('LICENSE', '.')]
 datas += [(os.path.join(_ffmpeg, name), 'ffmpeg') for name in ('FFMPEG-LICENSE.txt', 'FFMPEG-README.txt')]
 binaries = [(os.path.join(_ffmpeg, name + _ext), 'ffmpeg') for name in ('ffmpeg', 'ffprobe')]
 hiddenimports = ['av', 'mutagen', 'mutagen.mp4', 'piexif', 'PIL', 'PIL.Image', 'timezonefinder', 'pytz', 'tzlocal', 'video_utils', 'snap_utils', 'zip_utils', 'downloader', 'exif_utils', 'chat_media_utils', 'wizard_ui', 'export_zip_utils', 'fs_utils', 'subprocess_env', 'segment_utils', 'tool_installer', 'self_test']

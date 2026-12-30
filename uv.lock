@@ -8,7 +8,7 @@ resolution-markers = [
 
 [[package]]
 name = "all-in-one-snapchat-downloader"
-version = "10.1.0"
+version = "11.0.1"
 source = { virtual = "." }
 dependencies = [
     { name = "av", version = "18.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
