@@ -852,7 +852,7 @@ class OptionsStep(WizardStep):
 
         adv_card = self.card()
         self._adv_open = False
-        self.adv_toggle = tk.Label(adv_card, text="▸  Advanced options (the defaults suit most people)", bg=CARD, fg=PRIMARY,
+        self.adv_toggle = tk.Label(adv_card, text="▸  Advanced options", bg=CARD, fg=PRIMARY,
                                    font=("Segoe UI", 10, "bold"), cursor="hand2")
         self.adv_toggle.pack(anchor=tk.W)
         self.adv_toggle.bind("<Button-1>", lambda _e: self._toggle_advanced())
@@ -915,6 +915,8 @@ class OptionsStep(WizardStep):
             self.adv_frame, text="Use GPS coordinates to determine local timezone (recommended)",
             variable=app.use_gps_tz, style="Card.TCheckbutton")
 
+        # Open by default so the video quality / iCloud choice is visible.
+        self._toggle_advanced()
 
     def _toggle_advanced(self):
         self._adv_open = not self._adv_open
@@ -923,7 +925,7 @@ class OptionsStep(WizardStep):
             self.adv_frame.pack(fill=tk.X, pady=(10, 0))
             self._layout_advanced()
         else:
-            self.adv_toggle.config(text="▸  Advanced options (the defaults suit most people)")
+            self.adv_toggle.config(text="▸  Advanced options")
             self.adv_frame.pack_forget()
 
     def _layout_advanced(self):

@@ -55,6 +55,42 @@ DEFAULT_OUTPUT_DIR = default_output_dir()
 SETTINGS_FILE = str(APP_BASE_DIR / "gui_settings.json")
 
 
+def read_settings():
+    """The saved settings, or {} on a first run.
+
+    Up to v10.0.25 the file was kept in the folder the app was started from, or
+    the home folder. Without a current file, use the newest one found there.
+    """
+    try:
+        with open(SETTINGS_FILE, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else {}
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError):
+        return {}
+
+    folders = [Path.home()]
+    try:
+        folders.append(Path.cwd())
+    except OSError:
+        pass
+    if sys.platform == "win32":
+        # Where people usually kept the old single-file .exe. Not on macOS,
+        # where looking in these folders makes the system ask for permission.
+        folders += [Path.home() / "Downloads", Path.home() / "Desktop"]
+    found = []
+    for folder in folders:
+        path = folder / "gui_settings.json"
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and "overlay_mode" in data:
+                found.append((path.stat().st_mtime, data))
+        except (OSError, ValueError):
+            pass
+    return max(found, key=lambda item: item[0])[1] if found else {}
+
+
 def _log_file_handler(path):
     # Capped, because the log is kept between runs: 20 MB plus one older file.
     return RotatingFileHandler(path, maxBytes=20_000_000, backupCount=1, encoding="utf-8")
@@ -399,11 +435,7 @@ class SnapchatDownloaderGUI:
 
     def _load_settings(self):
         """Restore last-used paths/options so repeat runs are click-through."""
-        try:
-            with open(SETTINGS_FILE, "r", encoding="utf-8") as fh:
-                data = json.load(fh)
-        except Exception:
-            return
+        data = read_settings()
         for key, var in self._settings_vars().items():
             if key in data:
                 try:
@@ -725,9 +757,14 @@ class SnapchatDownloaderGUI:
 
         source_dir = {"local": self.memories_path.get(),
                       "chatmedia": self.chat_media_path.get()}.get(mode)
-        if source_dir and not self._confirm_disk_space(source_dir, output_dir):
-            return
+        if source_dir:
+            self._check_disk_space(source_dir, output_dir, mode,
+                                   lambda: self._begin_run(mode, json_file, output_dir))
+        else:
+            self._begin_run(mode, json_file, output_dir)
 
+    def _begin_run(self, mode, json_file, output_dir):
+        """Start the worker thread for a validated run."""
         # Clear log
         self.log_text.delete(1.0, tk.END)
 
@@ -773,9 +810,44 @@ class SnapchatDownloaderGUI:
         self._save_settings()
         self._wizard_refresh()  # lock Back while running
     
-    def _confirm_disk_space(self, source_dir, output_dir):
+    def _check_disk_space(self, source_dir, output_dir, mode, go_ahead):
+        """Call go_ahead unless the run won't fit and the user cancels.
+
+        Measuring a big export takes a while, so it happens in the background
+        while the window stays responsive.
+        """
+        result = []
+
+        def measure():
+            try:
+                result.append(export_zip_utils.find_space_shortfalls(
+                    source_dir, output_dir, chat_media=(mode == "chatmedia")))
+            except Exception:
+                logging.exception("Could not check the free disk space")
+                result.append([])  # only a warning: never block the run
+
+        def finish():
+            if not result:
+                self.root.after(100, finish)
+                return
+            self.is_downloading = False
+            if self._confirm_disk_space(result[0]):
+                go_ahead()
+            else:
+                self.download_btn.config(state=tk.NORMAL, text=start_text)
+                self.status_label.config(text="Not started", foreground="#f39c12")
+                self._wizard_refresh()
+
+        start_text = self.download_btn.cget("text")
+        self.is_downloading = True  # locks Start and Back meanwhile
+        self.download_btn.config(state=tk.DISABLED, text="Checking disk space...")
+        self.status_label.config(text="Checking free disk space...", foreground="#00d2d3")
+        self._wizard_refresh()
+        threading.Thread(target=measure, daemon=True).start()
+        self.root.after(100, finish)
+
+    def _confirm_disk_space(self, shortfalls):
         """Warn before a run that probably won't fit. True means go ahead."""
-        shortfalls = export_zip_utils.find_space_shortfalls(source_dir, output_dir)
         if not shortfalls:
             return True
         lines = [f"{drive}  needs about {export_zip_utils.format_size(needed)}, "

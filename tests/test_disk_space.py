@@ -43,3 +43,36 @@ def test_unzipped_export_needs_room_for_the_results_only(tmp_path, monkeypatch):
     _free(monkeypatch, 999)
     [(_label, needed, _f)] = ez.find_space_shortfalls(str(tmp_path / "memories"), str(tmp_path))
     assert needed == 1000
+
+
+def test_finished_files_are_not_counted_again(tmp_path, monkeypatch):
+    source, out = tmp_path / "memories", tmp_path / "out"
+    source.mkdir()
+    (source / "a.jpg").write_bytes(b"x" * 1000)
+    day = out / "2024" / "01 - January" / "2024-01-15"
+    day.mkdir(parents=True)
+    (day / "20240115_120000_1.jpg").write_bytes(b"x" * 600)
+    _free(monkeypatch, 400)
+    assert ez.find_space_shortfalls(str(source), str(out)) == []
+    # They say nothing about a chat media run into the same folder.
+    assert ez.find_space_shortfalls(str(source), str(out), chat_media=True)
+
+
+def test_finished_chat_media_is_not_counted_again(tmp_path, monkeypatch):
+    source, out = tmp_path / "chat_media", tmp_path / "out"
+    source.mkdir()
+    (source / "a.jpg").write_bytes(b"x" * 1000)
+    (out / "friend").mkdir(parents=True)
+    (out / "friend" / "20240115_120000_1.jpg").write_bytes(b"x" * 600)
+    _free(monkeypatch, 400)
+    assert ez.find_space_shortfalls(str(source), str(out), chat_media=True) == []
+
+
+def test_unrelated_files_in_the_save_folder_do_not_hide_a_shortfall(tmp_path, monkeypatch):
+    source, out = tmp_path / "memories", tmp_path / "out"
+    source.mkdir()
+    (source / "a.jpg").write_bytes(b"x" * 1000)
+    (out / "2024").mkdir(parents=True)
+    (out / "2024" / "holiday.jpg").write_bytes(b"x" * 5000)
+    _free(monkeypatch, 999)
+    assert ez.find_space_shortfalls(str(source), str(out))
