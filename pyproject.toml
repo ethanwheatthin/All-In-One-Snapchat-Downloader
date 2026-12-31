@@ -1,6 +1,6 @@
 [project]
 name = "all-in-one-snapchat-downloader"
-version = "11.0.1"
+version = "11.0.2"
 description = "Turn a Snapchat data export into an organized photo and video library"
 readme = "README.md"
 license = { file = "LICENSE" }
