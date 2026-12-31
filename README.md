@@ -238,6 +238,8 @@ Select any one of these on the Source step:
       └── memories/
   ```
 
+Folder names and extra folder levels don't matter, so `memories 2` or a folder inside another folder is found too. If far fewer files are found than your export lists, the app warns you before it starts.
+
 The app looks for `memories_history.json` automatically. If it can't find the file, it asks you to select it.
 
 ### How files are matched to dates and locations

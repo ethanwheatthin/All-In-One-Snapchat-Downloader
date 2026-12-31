@@ -120,7 +120,7 @@ from fs_utils import copy_file, is_macos_metadata
 from exif_utils import HAS_PIEXIF
 from subprocess_env import clean_subprocess_env, stop_running_tools
 from video_utils import HAS_MUTAGEN, HAS_PYAV
-from wizard_ui import (resource_path, WizardController,
+from wizard_ui import (inspect_memories_json, resource_path, WizardController,
                        TaskStep, SourceStep, OptionsStep, RunStep)
 
 
@@ -469,22 +469,19 @@ class SnapchatDownloaderGUI:
         unreadable = []
         if self._detect_export_zips(directory, unreadable):
             return
-        folders = find_memories_folders(directory)
+        folders = find_memories_files(directory)
         if not folders:
             self.memories_section_info.config(
                 text=export_zip_utils.explain_missing_zips(directory, unreadable)
                 or "⚠ No memories files found — select the folder of export "
                      "ZIPs, the memories/ folder, or its parent"
             )
-        elif len(folders) == 1:
-            count = len([f for f in os.listdir(folders[0]) if _is_main_media(f)])
-            self.memories_section_info.config(
-                text=f"✓ 1 memories folder found — {count:,} files ready to process"
-            )
         else:
-            total = sum(len([f for f in os.listdir(d) if _is_main_media(f)]) for d in folders)
+            total = sum(len(files) for _, files in folders)
+            plural = "" if len(folders) == 1 else "s"
             self.memories_section_info.config(
-                text=f"✓ {len(folders)} memories folders found — {total:,} total files ready to process"
+                text=f"✓ {len(folders)} memories folder{plural} found — "
+                     f"{total:,} files ready to process"
             )
         json_path = self.autofind_memories_json(directory)
         if json_path:
@@ -745,6 +742,8 @@ class SnapchatDownloaderGUI:
             if not os.path.isdir(memories_dir):
                 messagebox.showerror("Folder not found", f"This folder has been moved or deleted:\n\n{memories_dir}\n\nIf it is on a USB drive, check that the drive is connected.")
                 return
+            if not self._confirm_file_count(json_file, memories_dir):
+                return
 
         if mode == "chatmedia":
             chat_media_dir = self.chat_media_path.get()
@@ -762,6 +761,23 @@ class SnapchatDownloaderGUI:
                                    lambda: self._begin_run(mode, json_file, output_dir))
         else:
             self._begin_run(mode, json_file, output_dir)
+
+    def _confirm_file_count(self, json_file, memories_dir):
+        """Warn when most of an unzipped export is missing. True means go ahead."""
+        if export_zip_utils.find_export_zips(memories_dir):
+            return True  # not extracted yet, so there is nothing to count
+        listed = inspect_memories_json(json_file)["count"]
+        found = sum(len(files) for _, files in find_memories_files(memories_dir))
+        if found >= listed / 2:
+            return True
+        return messagebox.askyesno(
+            "Some memories are missing",
+            f"Your export lists {listed:,} memories, but only {found:,} files were "
+            f"found in:\n\n{memories_dir}\n\n"
+            "Check that every part of your Snapchat export is in this folder. The "
+            "easiest way is to select a folder with all of the original ZIP files."
+            "\n\nStart anyway?",
+            icon="warning", default="no")
 
     def _begin_run(self, mode, json_file, output_dir):
         """Start the worker thread for a validated run."""
@@ -1750,16 +1766,15 @@ class SnapchatDownloaderGUI:
             json_items = data.get("Saved Media", [])
             self.log(f"JSON contains {len(json_items):,} total entries")
 
-            memories_folders = find_memories_folders(memories_root)
+            memories_folders = find_memories_files(memories_root)
             if not memories_folders:
                 self.log(f"⚠ No memories folders found under: {memories_root}")
                 self.download_complete()
                 return
 
             self.log(f"Found {len(memories_folders)} memories folder(s):")
-            for mdir in memories_folders:
-                cnt = len([f for f in os.listdir(mdir) if _is_main_media(f)])
-                self.log(f"  • {mdir}  ({cnt:,} files)")
+            for mdir, files in memories_folders:
+                self.log(f"  • {mdir}  ({len(files):,} files)")
             self.log("")
 
             # Index by every UUID we can pull from either URL. Snapchat exports
@@ -1833,20 +1848,11 @@ class SnapchatDownloaderGUI:
                      else "🌍 Timezone: System timezone")
             self.log("")
 
-            all_folder_files = []
-            for mdir in memories_folders:
-                files = sorted([f for f in os.listdir(mdir) if _is_main_media(f)])
-                all_folder_files.append((mdir, files))
-            grand_total = sum(len(files) for _, files in all_folder_files)
-
-            if grand_total == 0:
-                self.log("⚠ No -main files found in any discovered folder")
-                self.download_complete()
-                return
+            grand_total = sum(len(files) for _, files in memories_folders)
 
             self.log("Detecting timezone offset from file timestamps…")
             tz_offset = timedelta(0)
-            for mdir, files in all_folder_files:
+            for mdir, files in memories_folders:
                 if files:
                     off = self._detect_tz_offset(files, mdir, json_items)
                     if off.total_seconds() != 0:
@@ -1870,12 +1876,12 @@ class SnapchatDownloaderGUI:
             # saved 1-3s apart can't all collapse onto the same entry.
             claimed_entries = set()
 
-            for folder_num, (memories_dir, main_files) in enumerate(all_folder_files, 1):
+            for folder_num, (memories_dir, main_files) in enumerate(memories_folders, 1):
                 if self.stop_download:
                     break
 
                 if multi:
-                    label = os.path.basename(os.path.dirname(memories_dir))
+                    label = os.path.relpath(memories_dir, memories_root)
                     self.log(f"━━━ [{folder_num}/{len(memories_folders)}] {label} "
                              f"({len(main_files):,} files) ━━━")
 
@@ -2571,36 +2577,48 @@ class SnapchatDownloaderGUI:
             logging.error(f"_process_local_file {fname}: {exc}", exc_info=True)
             return logs, False, True, None
 
-def find_memories_folders(root_dir):
-    """Return all memories/ folders found at or under root_dir."""
-    try:
-        entries = os.listdir(root_dir)
-    except Exception:
-        return []
+# Export folders that never hold memories
+_NOT_MEMORIES = {"chat_media", "json", "html", "__MACOSX"}
+# How far below the selected folder to look for memories
+_MAX_SCAN_DEPTH = 5
 
-    if any(_is_main_media(f) for f in entries):
-        return [root_dir]
 
-    direct_mem = os.path.join(root_dir, "memories")
-    if os.path.isdir(direct_mem):
-        try:
-            if any(_is_main_media(f) for f in os.listdir(direct_mem)):
-                return [direct_mem]
-        except Exception:
-            pass
+def find_memories_files(root_dir):
+    """Find the memories at or under root_dir, however the export is arranged.
 
+    Folder names don't matter: an unzipped export can hold "memories 2" when
+    Finder keeps both copies, or extra folder levels. A file that appears again
+    with the same name and size (an export unzipped twice) is listed only once.
+
+    Returns [(folder, sorted file names)], without folders that add nothing.
+    """
     found = []
-    for item in sorted(entries):
-        item_path = os.path.join(root_dir, item)
-        if not os.path.isdir(item_path):
-            continue
-        mem_path = os.path.join(item_path, "memories")
-        if os.path.isdir(mem_path):
-            try:
-                if any(_is_main_media(f) for f in os.listdir(mem_path)):
-                    found.append(mem_path)
-            except Exception:
-                pass
+    seen = {}  # file name -> paths already listed
+
+    def is_copy(name, path):
+        others = seen.get(name)
+        if not others:
+            return False
+        try:
+            size = os.path.getsize(path)
+            return any(os.path.getsize(other) == size for other in others)
+        except OSError:
+            return False
+
+    root_dir = os.path.normpath(root_dir)
+    base_depth = root_dir.rstrip(os.sep).count(os.sep)
+    for folder, subfolders, files in os.walk(root_dir):
+        depth = folder.rstrip(os.sep).count(os.sep) - base_depth
+        subfolders[:] = [] if depth >= _MAX_SCAN_DEPTH else sorted(
+            d for d in subfolders if d not in _NOT_MEMORIES and not d.startswith("."))
+        names = []
+        for name in sorted(filter(_is_main_media, files)):
+            path = os.path.join(folder, name)
+            if not is_copy(name, path):
+                seen.setdefault(name, []).append(path)
+                names.append(name)
+        if names:
+            found.append((folder, names))
     return found
 
 
